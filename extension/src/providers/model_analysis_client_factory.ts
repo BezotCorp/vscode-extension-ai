@@ -1,4 +1,4 @@
-import type { ModelAnalysisClient } from '../analysis';
+import type { ModelAnalysisClient } from '../analysis/model_analysis_client';
 import type { ExtensionConfig } from '../config/extension_config';
 import { OllamaAnalysisClient } from './ollama_analysis_client';
 

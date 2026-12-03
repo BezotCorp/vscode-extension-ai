@@ -52,6 +52,7 @@ describe('OllamaAnalysisClient', () => {
       format: 'json',
       options: {
         temperature: 0,
+        num_ctx: 8_192,
       },
       messages: [
         { role: 'system', content: 'system' },

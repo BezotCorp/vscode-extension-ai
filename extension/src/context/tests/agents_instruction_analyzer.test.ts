@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { ModelAnalysisClient } from '../../analysis';
+import type { ModelAnalysisClient } from '../../analysis/model_analysis_client';
 import { AgentsInstructionAnalyzer } from '../agents_instruction_analyzer';
 
 describe('AgentsInstructionAnalyzer', () => {

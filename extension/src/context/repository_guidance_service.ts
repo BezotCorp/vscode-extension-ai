@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { sha256Hex } from '../workspace';
 import type { RepositoryContext } from './repository_context';
 import { collectRepositoryContext } from './repository_guidance';
-import { RepositoryGuidanceCache } from './repository_guidance_cache';
+import type { RepositoryGuidanceCache } from './repository_guidance_cache';
 import type { RepositoryInstruction } from './repository_instruction';
 import type { RepositoryInstructionAnalyzer } from './repository_instruction_analyzer';
 import type { RepositoryInstructionContext } from './repository_instruction_context';
@@ -12,14 +12,10 @@ import type { RepositoryInstructionContext } from './repository_instruction_cont
 const AGENTS_FILE_NAME = 'AGENTS.md';
 
 export class RepositoryGuidanceService {
-  private readonly cache: RepositoryGuidanceCache;
-
   constructor(
-    storagePath: string,
+    private readonly cache: RepositoryGuidanceCache,
     private readonly analyzer?: RepositoryInstructionAnalyzer,
-  ) {
-    this.cache = new RepositoryGuidanceCache(storagePath);
-  }
+  ) {}
 
   async collect(signal?: AbortSignal): Promise<RepositoryContext | undefined> {
     const repository = await collectRepositoryContext();

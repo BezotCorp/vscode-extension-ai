@@ -1,4 +1,4 @@
-import type { ModelAnalysisClient } from '../analysis';
+import type { ModelAnalysisClient } from '../analysis/model_analysis_client';
 import type { ExtensionConfig } from '../config/extension_config';
 import type { OllamaResponse } from './ollama_response';
 
@@ -25,6 +25,7 @@ export class OllamaAnalysisClient implements ModelAnalysisClient {
         format: 'json',
         options: {
           temperature: 0,
+          num_ctx: this.config.contextTokens,
         },
         messages: [
           {

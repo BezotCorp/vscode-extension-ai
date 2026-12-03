@@ -1,4 +1,4 @@
-import type { ModelAnalysisClient } from '../analysis';
+import type { ModelAnalysisClient } from '../analysis/model_analysis_client';
 import type { RepositoryInstruction } from './repository_instruction';
 import type { RepositoryInstructionAnalysis } from './repository_instruction_analysis';
 import type {

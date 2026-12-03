@@ -3,7 +3,7 @@ import * as path from 'node:path';
 
 import type { RepositoryGuidanceCacheEntry } from './repository_guidance_cache_entry';
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 
 type RepositoryGuidanceCacheFile = {
   version: typeof CACHE_VERSION;
@@ -72,14 +72,15 @@ export class RepositoryGuidanceCache {
   }
 
   private async write(cache: RepositoryGuidanceCacheFile): Promise<void> {
-    const directory = path.dirname(this.filePath());
-    const temporary = `${this.filePath()}.tmp`;
+    const file = this.filePath();
+    const directory = path.dirname(file);
+    const temporary = `${file}.tmp`;
 
     await fs.mkdir(directory, { recursive: true });
 
     try {
       await fs.writeFile(temporary, JSON.stringify(cache, null, 2), 'utf8');
-      await fs.rename(temporary, this.filePath());
+      await fs.rename(temporary, file);
     } catch (error) {
       await fs.rm(temporary, { force: true }).catch(() => undefined);
       throw error;
@@ -103,7 +104,67 @@ function isCacheFile(value: unknown): value is RepositoryGuidanceCacheFile {
     return false;
   }
 
-  const candidate = value as Partial<RepositoryGuidanceCacheFile>;
+  const candidate = value as {
+    version?: unknown;
+    entries?: unknown;
+  };
 
-  return candidate.version === CACHE_VERSION && Boolean(candidate.entries) && typeof candidate.entries === 'object';
+  if (
+    candidate.version !== CACHE_VERSION ||
+    !candidate.entries ||
+    typeof candidate.entries !== 'object' ||
+    Array.isArray(candidate.entries)
+  ) {
+    return false;
+  }
+
+  return Object.values(candidate.entries).every(isCacheEntry);
+}
+
+function isCacheEntry(value: unknown): value is RepositoryGuidanceCacheEntry {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const candidate = value as {
+    source?: unknown;
+    sha?: unknown;
+    analyzerVersion?: unknown;
+    analyzerIdentity?: unknown;
+    analyzedAt?: unknown;
+    instructions?: unknown;
+  };
+
+  return (
+    candidate.source === 'AGENTS.md' &&
+    isSha256(candidate.sha) &&
+    typeof candidate.analyzerVersion === 'string' &&
+    candidate.analyzerVersion.length > 0 &&
+    typeof candidate.analyzerIdentity === 'string' &&
+    candidate.analyzerIdentity.length > 0 &&
+    typeof candidate.analyzedAt === 'string' &&
+    Array.isArray(candidate.instructions) &&
+    candidate.instructions.every(isCachedInstruction)
+  );
+}
+
+function isCachedInstruction(value: unknown): boolean {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const candidate = value as {
+    source?: unknown;
+    instruction?: unknown;
+  };
+
+  return (
+    candidate.source === 'AGENTS.md' &&
+    typeof candidate.instruction === 'string' &&
+    candidate.instruction.trim().length > 0
+  );
+}
+
+function isSha256(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 }

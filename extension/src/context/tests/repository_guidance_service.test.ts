@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('vscode', async () => (await import('../../tools/tests/support/fake_vscode')).fakeVscode);
 
 import { openFolder } from '../../tools/tests/support/fake_vscode';
+import { RepositoryGuidanceCache } from '../repository_guidance_cache';
 import { RepositoryGuidanceService } from '../repository_guidance_service';
 import type { RepositoryInstructionAnalyzer } from '../repository_instruction_analyzer';
 
@@ -26,7 +27,7 @@ describe('RepositoryGuidanceService', () => {
   });
 
   it('does not invent instructions when AGENTS.md is absent', async () => {
-    const context = await new RepositoryGuidanceService(storage).collect();
+    const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage)).collect();
 
     expect(context).toEqual({ root });
   });
@@ -37,7 +38,7 @@ describe('RepositoryGuidanceService', () => {
       'Commits must use feat:, fix: or chore:.\nDo not edit generated files.\n',
     );
 
-    const context = await new RepositoryGuidanceService(storage).collect();
+    const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage)).collect();
 
     expect(context?.instructions).toMatchObject({
       source: 'AGENTS.md',
@@ -48,12 +49,42 @@ describe('RepositoryGuidanceService', () => {
     expect(context?.instructions?.sha).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('accepts an empty neural instruction set for an empty AGENTS.md', async () => {
+    const analyzer = makeAnalyzerWithInstructions([]);
+
+    await fs.writeFile(path.join(root, 'AGENTS.md'), '');
+
+    const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), analyzer).collect();
+
+    expect(analyzer.analyze).toHaveBeenCalledTimes(1);
+    expect(context?.instructions).toMatchObject({
+      source: 'AGENTS.md',
+      state: 'analyzed',
+      instructions: [],
+    });
+  });
+
+  it('does not invent instructions when a non-empty AGENTS.md legitimately analyzes to none', async () => {
+    const analyzer = makeAnalyzerWithInstructions([]);
+
+    await fs.writeFile(path.join(root, 'AGENTS.md'), 'Project background only.');
+
+    const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), analyzer).collect();
+
+    expect(analyzer.analyze).toHaveBeenCalledTimes(1);
+    expect(context?.instructions).toMatchObject({
+      source: 'AGENTS.md',
+      state: 'analyzed',
+      instructions: [],
+    });
+  });
+
   it('uses a neural interpretation when the analyzer succeeds', async () => {
     const analyzer = makeAnalyzer();
 
     await fs.writeFile(path.join(root, 'AGENTS.md'), 'Only feat, fix and chore commits.');
 
-    const context = await new RepositoryGuidanceService(storage, analyzer).collect();
+    const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), analyzer).collect();
 
     expect(analyzer.analyze).toHaveBeenCalledTimes(1);
     expect(context?.instructions).toMatchObject({
@@ -73,13 +104,13 @@ describe('RepositoryGuidanceService', () => {
 
     await fs.writeFile(path.join(root, 'AGENTS.md'), 'Only feat, fix and chore commits.');
 
-    await new RepositoryGuidanceService(storage, first).collect();
+    await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), first).collect();
 
     expect(first.analyze).toHaveBeenCalledTimes(1);
 
     const second = makeAnalyzer();
 
-    const context = await new RepositoryGuidanceService(storage, second).collect();
+    const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), second).collect();
 
     expect(second.analyze).not.toHaveBeenCalled();
     expect(context?.instructions?.state).toBe('analyzed');
@@ -89,10 +120,10 @@ describe('RepositoryGuidanceService', () => {
     const analyzer = makeAnalyzer();
 
     await fs.writeFile(path.join(root, 'AGENTS.md'), 'First version.');
-    await new RepositoryGuidanceService(storage, analyzer).collect();
+    await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), analyzer).collect();
 
     await fs.writeFile(path.join(root, 'AGENTS.md'), 'Second version.');
-    await new RepositoryGuidanceService(storage, analyzer).collect();
+    await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), analyzer).collect();
 
     expect(analyzer.analyze).toHaveBeenCalledTimes(2);
   });
@@ -101,10 +132,10 @@ describe('RepositoryGuidanceService', () => {
     await fs.writeFile(path.join(root, 'AGENTS.md'), 'Repository rules.');
 
     const first = makeAnalyzer('1');
-    await new RepositoryGuidanceService(storage, first).collect();
+    await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), first).collect();
 
     const second = makeAnalyzer('2');
-    await new RepositoryGuidanceService(storage, second).collect();
+    await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), second).collect();
 
     expect(second.analyze).toHaveBeenCalledTimes(1);
   });
@@ -113,13 +144,33 @@ describe('RepositoryGuidanceService', () => {
     await fs.writeFile(path.join(root, 'AGENTS.md'), 'Repository rules.');
 
     const first = makeAnalyzer('1', 'ollama:http://one:model-a');
-    await new RepositoryGuidanceService(storage, first).collect();
+    await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), first).collect();
 
     const second = makeAnalyzer('1', 'ollama:http://two:model-b');
-    const context = await new RepositoryGuidanceService(storage, second).collect();
+    const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), second).collect();
 
     expect(second.analyze).toHaveBeenCalledTimes(1);
     expect(context?.instructions?.state).toBe('analyzed');
+  });
+
+  it('propagates an analysis failure when the generation is cancelled', async () => {
+    const controller = new AbortController();
+    const failure = new Error('analysis aborted');
+    const analyzer: RepositoryInstructionAnalyzer = {
+      version: '1',
+      identity: 'test:model',
+      analyze: vi.fn(async (_request, signal) => {
+        expect(signal).toBe(controller.signal);
+        controller.abort();
+        throw failure;
+      }),
+    };
+
+    await fs.writeFile(path.join(root, 'AGENTS.md'), 'Repository rules.');
+
+    await expect(
+      new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), analyzer).collect(controller.signal),
+    ).rejects.toBe(failure);
   });
 
   it('falls back to the complete raw file when neural analysis fails', async () => {
@@ -133,7 +184,7 @@ describe('RepositoryGuidanceService', () => {
 
     await fs.writeFile(path.join(root, 'AGENTS.md'), 'Never edit generated files.');
 
-    const context = await new RepositoryGuidanceService(storage, analyzer).collect();
+    const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), analyzer).collect();
 
     expect(context?.instructions).toMatchObject({
       source: 'AGENTS.md',
@@ -143,6 +194,18 @@ describe('RepositoryGuidanceService', () => {
     });
   });
 });
+
+function makeAnalyzerWithInstructions(
+  instructions: { source: 'AGENTS.md'; instruction: string }[],
+): RepositoryInstructionAnalyzer & {
+  analyze: ReturnType<typeof vi.fn>;
+} {
+  return {
+    version: '1',
+    identity: 'test:model',
+    analyze: vi.fn(async () => ({ instructions })),
+  };
+}
 
 function makeAnalyzer(
   version = '1',
