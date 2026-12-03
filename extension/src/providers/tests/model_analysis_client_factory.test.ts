@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ExtensionConfig } from '../../config/extension_config';
-import { OllamaAnalysisClient } from '../../providers/ollama_analysis_client';
 import { createModelAnalysisClient } from '../model_analysis_client_factory';
+import { OllamaAnalysisClient } from '../ollama_analysis_client';
 
 const base: ExtensionConfig = {
   provider: 'ollama',
@@ -18,7 +18,7 @@ describe('createModelAnalysisClient', () => {
     expect(createModelAnalysisClient(base)).toBeInstanceOf(OllamaAnalysisClient);
   });
 
-  it('leaves unsupported providers without neural analysis so raw AGENTS.md remains available', () => {
+  it('does not pretend unsupported providers have a neural analysis backend', () => {
     expect(
       createModelAnalysisClient({
         ...base,

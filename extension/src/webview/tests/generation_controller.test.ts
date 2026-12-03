@@ -21,15 +21,20 @@ vi.mock('../../i18n', () => ({
   t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key),
 }));
 vi.mock('../../config/extension_config', () => ({ getExtensionConfig: () => host.config }));
-vi.mock('../../analysis', () => ({ createModelAnalysisClient: () => undefined }));
-vi.mock('../../context', async (original) => ({
-  ...(await original<typeof import('../../context')>()),
-  RepositoryGuidanceService: class {
-    async collect() {
-      return undefined;
+vi.mock('../generation_context_builder', () => ({
+  GenerationContextBuilder: class {
+    async build() {
+      return {
+        editor: {
+          activeFile: {
+            path: '/w/a.ts',
+            languageId: 'ts',
+            content: 'x',
+          },
+        },
+      };
     }
   },
-  buildAiContext: async () => ({ editor: { activeFile: { path: '/w/a.ts', languageId: 'ts', content: 'x' } } }),
 }));
 vi.mock('../../providers/provider_factory', () => ({ createProvider: () => host.provider }));
 vi.mock('../chat_store_presenter', () => ({

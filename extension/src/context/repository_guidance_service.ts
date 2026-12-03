@@ -66,7 +66,7 @@ export class RepositoryGuidanceService {
     const repositoryKey = sha256Hex(Buffer.from(path.resolve(repositoryRoot), 'utf8'));
 
     try {
-      const cached = await this.cache.get(repositoryKey, sha, this.analyzer.version);
+      const cached = await this.cache.get(repositoryKey, sha, this.analyzer.version, this.analyzer.identity);
 
       if (cached) {
         return {
@@ -104,7 +104,7 @@ export class RepositoryGuidanceService {
         source: AGENTS_FILE_NAME,
         sha,
         analyzerVersion: this.analyzer.version,
-        ...(this.analyzer.identity ? { analyzerIdentity: this.analyzer.identity } : {}),
+        analyzerIdentity: this.analyzer.identity,
         analyzedAt: new Date().toISOString(),
         instructions,
       });

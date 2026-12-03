@@ -109,7 +109,7 @@ describe('RepositoryGuidanceService', () => {
     expect(second.analyze).toHaveBeenCalledTimes(1);
   });
 
-  it('does not invalidate a valid interpretation only because model provenance changes', async () => {
+  it('reanalyzes when the analysis model identity changes', async () => {
     await fs.writeFile(path.join(root, 'AGENTS.md'), 'Repository rules.');
 
     const first = makeAnalyzer('1', 'ollama:http://one:model-a');
@@ -118,13 +118,14 @@ describe('RepositoryGuidanceService', () => {
     const second = makeAnalyzer('1', 'ollama:http://two:model-b');
     const context = await new RepositoryGuidanceService(storage, second).collect();
 
-    expect(second.analyze).not.toHaveBeenCalled();
+    expect(second.analyze).toHaveBeenCalledTimes(1);
     expect(context?.instructions?.state).toBe('analyzed');
   });
 
   it('falls back to the complete raw file when neural analysis fails', async () => {
     const analyzer: RepositoryInstructionAnalyzer = {
       version: '1',
+      identity: 'test:model',
       analyze: vi.fn(async () => {
         throw new Error('model unavailable');
       }),
@@ -145,13 +146,13 @@ describe('RepositoryGuidanceService', () => {
 
 function makeAnalyzer(
   version = '1',
-  identity?: string,
+  identity = 'test:model',
 ): RepositoryInstructionAnalyzer & {
   analyze: ReturnType<typeof vi.fn>;
 } {
   return {
     version,
-    ...(identity ? { identity } : {}),
+    identity,
     analyze: vi.fn(async () => ({
       instructions: [
         {

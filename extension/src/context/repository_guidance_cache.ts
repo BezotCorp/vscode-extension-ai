@@ -19,11 +19,17 @@ export class RepositoryGuidanceCache {
     repositoryKey: string,
     sha: string,
     analyzerVersion: string,
+    analyzerIdentity: string,
   ): Promise<RepositoryGuidanceCacheEntry | undefined> {
     const cache = await this.load();
     const entry = cache.entries[repositoryKey];
 
-    if (!entry || entry.sha !== sha || entry.analyzerVersion !== analyzerVersion) {
+    if (
+      !entry ||
+      entry.sha !== sha ||
+      entry.analyzerVersion !== analyzerVersion ||
+      entry.analyzerIdentity !== analyzerIdentity
+    ) {
       return undefined;
     }
 

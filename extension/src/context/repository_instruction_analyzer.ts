@@ -8,7 +8,7 @@ export type RepositoryInstructionAnalysisRequest = {
 
 export interface RepositoryInstructionAnalyzer {
   readonly version: string;
-  readonly identity?: string;
+  readonly identity: string;
 
   analyze(request: RepositoryInstructionAnalysisRequest, signal?: AbortSignal): Promise<RepositoryInstructionAnalysis>;
 }

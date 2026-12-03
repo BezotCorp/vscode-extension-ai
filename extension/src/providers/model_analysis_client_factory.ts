@@ -1,6 +1,6 @@
+import type { ModelAnalysisClient } from '../analysis';
 import type { ExtensionConfig } from '../config/extension_config';
-import { OllamaAnalysisClient } from '../providers/ollama_analysis_client';
-import type { ModelAnalysisClient } from './model_analysis_client';
+import { OllamaAnalysisClient } from './ollama_analysis_client';
 
 export function createModelAnalysisClient(config: ExtensionConfig): ModelAnalysisClient | undefined {
   if (config.provider === 'ollama') {

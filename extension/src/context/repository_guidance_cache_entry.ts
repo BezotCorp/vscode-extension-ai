@@ -4,7 +4,7 @@ export type RepositoryGuidanceCacheEntry = {
   source: 'AGENTS.md';
   sha: string;
   analyzerVersion: string;
-  analyzerIdentity?: string;
+  analyzerIdentity: string;
   analyzedAt: string;
   instructions: RepositoryInstruction[];
 };

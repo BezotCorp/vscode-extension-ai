@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import { createModelAnalysisClient } from '../analysis';
 import { DEFAULT_HISTORY_CHARACTERS, HISTORY_CONTEXT_SHARE, MAX_HISTORY_MESSAGES } from '../chat/chat_history_limits';
 import type { ChatManager } from '../chat/chat_manager';
 import { type ChatMessage, closingText } from '../chat/chat_message';
@@ -7,12 +6,7 @@ import type { ChatRole } from '../chat/chat_role';
 import { compactHistory } from '../chat/compact_history';
 import { replayToolRound } from '../chat/replay_tool_round';
 import { getExtensionConfig } from '../config/extension_config';
-import {
-  AgentsInstructionAnalyzer,
-  buildAiContext,
-  estimatedCharacterBudget,
-  RepositoryGuidanceService,
-} from '../context';
+import { estimatedCharacterBudget } from '../context';
 import { t } from '../i18n';
 import type { McpManager } from '../mcp';
 import type { PermissionStore } from '../permissions';
@@ -26,6 +20,7 @@ import {
   type ToolRound,
 } from '../tools';
 import { sendChatStore } from './chat_store_presenter';
+import { GenerationContextBuilder } from './generation_context_builder';
 import { sendToolCall, sendToolNotice, sendToolResult } from './tool_call_presenter';
 
 export class GenerationController {
@@ -33,15 +28,17 @@ export class GenerationController {
   private currentGeneration: Promise<void> | undefined;
   private currentGenerationSessionId: string | undefined;
   private readonly permissionStore: PermissionStore;
+  private readonly contextBuilder: GenerationContextBuilder;
 
   constructor(
     private readonly chatManager: ChatManager,
     permissionStore: PermissionStore,
     private readonly mcpManager: McpManager,
     private readonly files: FileToolServices,
-    private readonly storagePath: string,
+    storagePath: string,
   ) {
     this.permissionStore = permissionStore;
+    this.contextBuilder = new GenerationContextBuilder(storagePath);
   }
 
   stopGeneration(): void {
@@ -154,11 +151,7 @@ export class GenerationController {
     const toolRounds: ToolRound[] = [];
 
     try {
-      const analysisClient = createModelAnalysisClient(config);
-      const instructionAnalyzer = analysisClient ? new AgentsInstructionAnalyzer(analysisClient) : undefined;
-      const repositoryGuidance = new RepositoryGuidanceService(this.storagePath, instructionAnalyzer);
-      const repository = await repositoryGuidance.collect(abortController.signal);
-      const context = await buildAiContext(repository);
+      const context = await this.contextBuilder.build(config, abortController.signal);
 
       const contextTokens = await provider.resolveContextTokens?.(abortController.signal);
       const history = selectHistory(
