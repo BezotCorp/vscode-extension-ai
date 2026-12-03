@@ -31,6 +31,21 @@ export function summarizeRepositoryContext(repository: RepositoryContext): strin
     }
   }
 
+  if (repository.instructions?.state === 'analyzed') {
+    for (const instruction of repository.instructions.instructions) {
+      lines.push(`- ${instruction.instruction}`);
+    }
+  }
+
+  if (repository.instructions?.state === 'raw') {
+    lines.push(
+      repository.instructions.analysisUnavailable
+        ? '- AGENTS.md exists, but its neural analysis was unavailable. Read and follow the raw repository instructions below.'
+        : '- AGENTS.md contains repository instructions. Read and follow them.',
+    );
+    lines.push('', 'AGENTS.md:', repository.instructions.content);
+  }
+
   return lines.length > 0 ? ['Repository guidance:', ...lines].join('\\n') : undefined;
 }
 

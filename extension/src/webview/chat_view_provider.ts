@@ -24,7 +24,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     files: FileToolServices,
   ) {
     this.chatManager = new ChatManager(new ChatStorage(storageUri));
-    this.generationController = new GenerationController(this.chatManager, permissionStore, mcpManager, files);
+    this.generationController = new GenerationController(
+      this.chatManager,
+      permissionStore,
+      mcpManager,
+      files,
+      storageUri.fsPath,
+    );
     this.messageRouter = new WebviewMessageRouter(this.chatManager, this.modelManager, this.generationController);
   }
 

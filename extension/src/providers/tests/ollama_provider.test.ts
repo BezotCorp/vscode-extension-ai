@@ -693,4 +693,51 @@ describe('OllamaProvider', () => {
       ).rejects.toThrow('HTTP 400: bad request');
     });
   });
+
+  it('sends raw AGENTS.md guidance to the model', async () => {
+    fetchMock.mockImplementation(async (input: string | URL | Request) => {
+      const url = String(input);
+
+      if (url.endsWith('/api/show')) {
+        return new Response(JSON.stringify({ model_info: {} }));
+      }
+
+      if (url.endsWith('/api/chat')) {
+        return new Response(
+          JSON.stringify({
+            message: { content: 'ok' },
+          }),
+        );
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    const provider = new OllamaProvider(makeConfig());
+
+    await provider.chat({
+      message: 'hello',
+      context: {
+        editor: {},
+        repository: {
+          root: '/w',
+          instructions: {
+            source: 'AGENTS.md',
+            state: 'raw',
+            sha: 'a'.repeat(64),
+            content: 'Commits must use feat:, fix: or chore:.',
+            analysisUnavailable: true,
+          },
+        },
+      },
+    });
+
+    const body = JSON.parse(fetchMock.mock.calls.at(-1)?.[1]?.body as string) as {
+      messages: { role: string; content: string }[];
+    };
+    const system = body.messages.find((message) => message.role === 'system')?.content ?? '';
+
+    expect(system).toContain('AGENTS.md exists, but its neural analysis was unavailable');
+    expect(system).toContain('Commits must use feat:, fix: or chore:.');
+  });
 });

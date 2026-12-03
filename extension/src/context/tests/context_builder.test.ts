@@ -2,10 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const host = vi.hoisted(() => ({ editor: undefined as unknown }));
 
-vi.mock('../repository_guidance', () => ({
-  collectRepositoryContext: async () => undefined,
-}));
-
 vi.mock('vscode', () => ({
   Uri: { parse: () => undefined },
   window: {
@@ -35,6 +31,21 @@ describe('buildAiContext', () => {
 
   it('has no active file when no editor is open', async () => {
     expect(await buildAiContext()).toEqual({ editor: { activeFile: undefined } });
+  });
+
+  it('keeps repository context supplied by the application composition layer', async () => {
+    const repository = {
+      root: '/w',
+      instructions: {
+        source: 'AGENTS.md' as const,
+        state: 'raw' as const,
+        sha: 'a'.repeat(64),
+        content: 'Use feat:, fix: or chore:.',
+        analysisUnavailable: false,
+      },
+    };
+
+    expect((await buildAiContext(repository)).repository).toEqual(repository);
   });
 
   it('describes the active file with its path, its language and its content', async () => {

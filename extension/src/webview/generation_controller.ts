@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { createModelAnalysisClient } from '../analysis';
 import { DEFAULT_HISTORY_CHARACTERS, HISTORY_CONTEXT_SHARE, MAX_HISTORY_MESSAGES } from '../chat/chat_history_limits';
 import type { ChatManager } from '../chat/chat_manager';
 import { type ChatMessage, closingText } from '../chat/chat_message';
@@ -6,7 +7,12 @@ import type { ChatRole } from '../chat/chat_role';
 import { compactHistory } from '../chat/compact_history';
 import { replayToolRound } from '../chat/replay_tool_round';
 import { getExtensionConfig } from '../config/extension_config';
-import { buildAiContext, estimatedCharacterBudget } from '../context';
+import {
+  AgentsInstructionAnalyzer,
+  buildAiContext,
+  estimatedCharacterBudget,
+  RepositoryGuidanceService,
+} from '../context';
 import { t } from '../i18n';
 import type { McpManager } from '../mcp';
 import type { PermissionStore } from '../permissions';
@@ -33,6 +39,7 @@ export class GenerationController {
     permissionStore: PermissionStore,
     private readonly mcpManager: McpManager,
     private readonly files: FileToolServices,
+    private readonly storagePath: string,
   ) {
     this.permissionStore = permissionStore;
   }
@@ -147,7 +154,11 @@ export class GenerationController {
     const toolRounds: ToolRound[] = [];
 
     try {
-      const context = await buildAiContext();
+      const analysisClient = createModelAnalysisClient(config);
+      const instructionAnalyzer = analysisClient ? new AgentsInstructionAnalyzer(analysisClient) : undefined;
+      const repositoryGuidance = new RepositoryGuidanceService(this.storagePath, instructionAnalyzer);
+      const repository = await repositoryGuidance.collect(abortController.signal);
+      const context = await buildAiContext(repository);
 
       const contextTokens = await provider.resolveContextTokens?.(abortController.signal);
       const history = selectHistory(

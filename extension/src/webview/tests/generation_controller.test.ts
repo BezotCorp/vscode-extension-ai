@@ -21,8 +21,14 @@ vi.mock('../../i18n', () => ({
   t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key),
 }));
 vi.mock('../../config/extension_config', () => ({ getExtensionConfig: () => host.config }));
+vi.mock('../../analysis', () => ({ createModelAnalysisClient: () => undefined }));
 vi.mock('../../context', async (original) => ({
   ...(await original<typeof import('../../context')>()),
+  RepositoryGuidanceService: class {
+    async collect() {
+      return undefined;
+    }
+  },
   buildAiContext: async () => ({ editor: { activeFile: { path: '/w/a.ts', languageId: 'ts', content: 'x' } } }),
 }));
 vi.mock('../../providers/provider_factory', () => ({ createProvider: () => host.provider }));
@@ -143,6 +149,7 @@ describe('GenerationController', () => {
         },
       } as unknown as McpManager,
       {} as FileToolServices,
+      '/tmp/bezotcorp-ai-tests',
     );
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
