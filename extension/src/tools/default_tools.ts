@@ -28,13 +28,14 @@ import {
   UpdateFileTool,
 } from './local';
 import { FileVersionTracker } from './local/filesystem/file_version_tracker';
+import { ExecuteCommandTool } from './local/process/execute_command_tool';
+import { ProcessControlTool } from './local/process/process_control_tool';
 import { WebFetchTool } from './remote';
 import type { Tool } from './tool';
 import type { ToolAccessGuard } from './tool_access_guard';
 import { ToolRegistry } from './tool_registry';
 
-// Every tool the extension itself provides. There is no tool that runs an arbitrary program or shell command:
-// what the AI can do is exactly this list plus the MCP tools the user configured.
+// Every tool the extension itself provides, including authorized program execution.
 // `versions` is what the model received of the files during one generation; a new one is made for each.
 export function createBuiltInTools(
   accessGuard: ToolAccessGuard,
@@ -76,6 +77,12 @@ export function createBuiltInTools(
     new GitFetchTool(accessGuard),
     new GitPullTool(accessGuard),
     new GitPushTool(accessGuard),
+    new ExecuteCommandTool(accessGuard),
+    new ExecuteCommandTool(accessGuard, true),
+    new ProcessControlTool('list_processes', accessGuard),
+    new ProcessControlTool('get_process_status', accessGuard),
+    new ProcessControlTool('read_process_output', accessGuard),
+    new ProcessControlTool('stop_process', accessGuard),
   ];
 }
 

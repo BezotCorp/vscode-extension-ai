@@ -94,7 +94,64 @@ Supported operations include:
 - Pull
 - Push
 
-There is no unrestricted shell or arbitrary Git command execution.
+The dedicated Git tools expose specific Git operations. General program execution is also available through the separately authorized process tools.
+
+---
+
+## Program and Process Execution
+
+The assistant can execute development tools, compilers, tests, package
+managers, scripts and other programs independently of the programming
+language used by the project.
+
+| Tool                  | Purpose                                                     |
+| --------------------- | ----------------------------------------------------------- |
+| `execute_command`     | Execute a program and return its output and exit status.    |
+| `start_process`       | Start a background program and return a managed process ID. |
+| `list_processes`      | List managed processes.                                     |
+| `get_process_status`  | Inspect a managed process.                                  |
+| `read_process_output` | Read collected standard output and standard error.          |
+| `stop_process`        | Stop a managed process.                                     |
+
+Programs receive an executable and an explicit argument array rather than
+an implicitly interpreted shell command. A shell or script interpreter can
+also be launched explicitly.
+
+Execution starts in a filesystem-backed workspace folder or one of its
+subdirectories. The extension requires a trusted workspace.
+
+Starting and stopping programs use the existing permission system and ask
+by default. Explicit permission decisions and autonomy modes still apply.
+Read-only mode does not permit starting or stopping programs.
+
+Background processes remain available across AI generations. The extension
+keeps up to eight active background processes and retains up to 32 process
+records. Completed records are evicted when capacity is reached.
+
+Output is bounded in memory. Foreground execution defaults to a two-minute
+timeout and supports up to ten minutes. Background execution supports up to
+24 hours. Managed background processes are stopped when the extension
+deactivates normally.
+
+### Execution security
+
+External programs are not currently isolated by an operating-system sandbox.
+The working directory is a starting location, not a filesystem security
+boundary.
+
+An authorized program may access files outside the workspace, invoke other
+programs, use the network or modify files directly. Such changes do not pass
+through the extension's file-version checks, write state machine or backup
+pipeline. Protected-path rules and individual Git tool permissions do not
+restrict the internal behavior of an external program.
+
+Use the dedicated file and Git tools when their specific safeguards are
+required. Deny program execution in the permission manager if unrestricted
+external execution is not acceptable.
+
+Process cancellation uses the shared process engine. POSIX process groups
+are used where supported. Termination of every descendant is not guaranteed,
+particularly on Windows or when a program creates a separate process group.
 
 ---
 

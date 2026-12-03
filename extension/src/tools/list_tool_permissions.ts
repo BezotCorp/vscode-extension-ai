@@ -5,6 +5,15 @@ import { createBuiltInTools } from './default_tools';
 import type { FileToolServices } from './local';
 import type { ToolAccessGuard } from './tool_access_guard';
 
+const PROCESS_TOOLS = new Set([
+  'execute_command',
+  'start_process',
+  'list_processes',
+  'get_process_status',
+  'read_process_output',
+  'stop_process',
+]);
+
 // Every tool the AI could use, for the permission manager: the extension's own tools, then each MCP server's.
 export async function listToolPermissions(
   accessGuard: ToolAccessGuard,
@@ -23,10 +32,12 @@ export async function listToolPermissions(
         ? t('group.git')
         : tool.id === 'web_fetch'
           ? t('group.network')
-          : t('group.files'),
+          : PROCESS_TOOLS.has(tool.id)
+            ? t('group.processes')
+            : t('group.files'),
       defaultPolicy: tool.permissionDefault,
     }));
-  const order = [t('group.files'), t('group.git'), t('group.network')];
+  const order = [t('group.files'), t('group.git'), t('group.processes'), t('group.network')];
   const mcp = (await mcpManager.describeTools()).map((tool) => ({
     id: tool.permissionKey,
     name: tool.name,

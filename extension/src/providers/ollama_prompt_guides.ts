@@ -1,5 +1,5 @@
 // What the model can and cannot do, stated up front so it never pretends or improvises around a missing tool.
-export const CAPABILITY_GUIDE = `You can only act through the tools listed in this request. You cannot run shell commands, scripts, tests, package managers or any other program, and you cannot use a tool that is not listed. When the user asks for something no listed tool can do (for example running tests, installing packages, or git operations such as reset, rebase, merge, stash or force push), say so plainly, never claim it was done or simulate its output, and tell the user the exact command to run themselves.`;
+export const CAPABILITY_GUIDE = `You can only act through the tools listed in this request. You may execute programs, scripts, tests and package managers only when an appropriate execution tool is listed. You cannot use a tool that is not listed. When the user asks for something no listed tool can do, say so plainly, never claim it was done or simulate its output, and tell the user the exact command to run themselves.`;
 
 export const NO_TOOLS_GUIDE = `You have no tools in this conversation: you cannot read files other than the ones shown below, run commands, use git or browse. When asked for something that needs them, say so plainly, never pretend, and tell the user what to do themselves.`;
 

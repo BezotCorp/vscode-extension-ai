@@ -14,6 +14,7 @@ import { McpManager } from './mcp';
 import { managePermissions, PermissionStore } from './permissions';
 import { createBridgeServer } from './server/bridge_server';
 import { FileToolServices, listToolPermissions, ToolAccessGuard } from './tools';
+import { processManager } from './tools/local/process/process_manager';
 import { ChatViewProvider } from './webview/chat_view_provider';
 
 export function activate(context: vscode.ExtensionContext) {
@@ -111,4 +112,6 @@ export function activate(context: vscode.ExtensionContext) {
   });
 }
 
-export function deactivate() {}
+export async function deactivate(): Promise<void> {
+  await processManager.dispose();
+}

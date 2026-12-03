@@ -44,6 +44,12 @@ const EXPECTED_TOOLS = [
   'git_fetch',
   'git_pull',
   'git_push',
+  'execute_command',
+  'start_process',
+  'list_processes',
+  'get_process_status',
+  'read_process_output',
+  'stop_process',
 ];
 
 let base: string;
@@ -68,11 +74,17 @@ describe('the tools the extension provides', () => {
   });
 
   describe('createBuiltInTools', () => {
-    it('provides exactly the documented tools, and none that runs an arbitrary program', () => {
+    it('provides exactly the documented tools', () => {
       const ids = createBuiltInTools(guard(), files).map((tool) => tool.id);
 
       expect(ids).toEqual(EXPECTED_TOOLS);
-      expect(ids.some((id) => /shell|run|exec|command/.test(id))).toBe(false);
+      const execution = createBuiltInTools(guard(), files).find((tool) => tool.id === 'execute_command');
+
+      expect(execution).toMatchObject({
+        requiresTrust: true,
+        readOnlyCompatible: false,
+        permissionDefault: 'ask',
+      });
     });
 
     it('gives each tool a unique id, a description and a schema', () => {
@@ -101,6 +113,9 @@ describe('the tools the extension provides', () => {
         'git_log',
         'git_show',
         'git_branch_list',
+        'list_processes',
+        'get_process_status',
+        'read_process_output',
       ]);
     });
 
@@ -184,7 +199,7 @@ describe('the tools the extension provides', () => {
   describe('listToolPermissions', () => {
     const mcp = (tools: object[]) => ({ describeTools: async () => tools }) as unknown as McpManager;
 
-    it('lists each tool once under the identity its permission is kept under, grouped, files then git then network', async () => {
+    it('lists each tool once under the identity its permission is kept under, grouped, files then git then processes then network', async () => {
       const listed = await listToolPermissions(guard(), mcp([]), files);
 
       expect(listed.map((tool) => tool.id)).toEqual([
@@ -208,11 +223,28 @@ describe('the tools the extension provides', () => {
         'git_fetch',
         'git_pull',
         'git_push',
+        'execute_command',
+        'start_process',
+        'list_processes',
+        'get_process_status',
+        'read_process_output',
+        'stop_process',
         'web_fetch',
       ]);
       expect(listed.find((tool) => tool.id === 'read_file')?.group).toBe('group.files');
       expect(listed.find((tool) => tool.id === 'git_add')?.group).toBe('group.git');
       expect(listed.find((tool) => tool.id === 'web_fetch')?.group).toBe('group.network');
+
+      for (const id of [
+        'execute_command',
+        'start_process',
+        'list_processes',
+        'get_process_status',
+        'read_process_output',
+        'stop_process',
+      ]) {
+        expect(listed.find((tool) => tool.id === id)?.group).toBe('group.processes');
+      }
     });
 
     it('shows the summary written for the user when there is one, and the description of the tool otherwise', async () => {

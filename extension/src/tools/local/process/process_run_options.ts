@@ -5,4 +5,6 @@ export type ProcessRunOptions = {
   env: Record<string, string>;
   timeoutMs: number;
   signal?: AbortSignal;
+  onStarted?: () => void;
+  onOutput?: (stream: 'stdout' | 'stderr', chunk: string) => void;
 };

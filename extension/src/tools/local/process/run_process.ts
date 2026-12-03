@@ -54,6 +54,10 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
       }
     };
     const stop = () => {
+      if (killTimer !== undefined) {
+        return;
+      }
+
       terminate('SIGTERM');
       killTimer = setTimeout(() => terminate('SIGKILL'), KILL_GRACE_MS);
     };
@@ -74,10 +78,17 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
     options.signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => stdout.append(chunk));
-    child.stderr.on('data', (chunk: string) => stderr.append(chunk));
+    child.stdout.on('data', (chunk: string) => {
+      stdout.append(chunk);
+      options.onOutput?.('stdout', chunk);
+    });
+    child.stderr.on('data', (chunk: string) => {
+      stderr.append(chunk);
+      options.onOutput?.('stderr', chunk);
+    });
     child.on('spawn', () => {
       spawned = true;
+      options.onStarted?.();
     });
 
     child.on('error', (error: NodeJS.ErrnoException) => {
