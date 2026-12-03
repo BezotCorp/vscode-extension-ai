@@ -3,6 +3,7 @@ import { DEFAULT_HISTORY_CHARACTERS, HISTORY_CONTEXT_SHARE, MAX_HISTORY_MESSAGES
 import type { ChatManager } from '../chat/chat_manager';
 import { type ChatMessage, closingText } from '../chat/chat_message';
 import type { ChatRole } from '../chat/chat_role';
+import { compactHistory } from '../chat/compact_history';
 import { replayToolRound } from '../chat/replay_tool_round';
 import { getExtensionConfig } from '../config/extension_config';
 import { buildAiContext, estimatedCharacterBudget } from '../context';
@@ -282,7 +283,7 @@ function selectHistory(messages: ChatMessage[], budget: number): ChatHistoryMess
     selected.unshift(entry);
   }
 
-  return selected;
+  return compactHistory(selected);
 }
 
 function toHistoryMessage(message: ChatMessage): ChatHistoryMessage {

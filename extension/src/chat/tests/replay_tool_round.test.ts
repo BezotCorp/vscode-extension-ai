@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { MAX_REPLAYED_RESULT_CHARACTERS } from '../chat_history_limits';
+import { compactHistory } from '../compact_history';
 import { replayToolRound } from '../replay_tool_round';
 
 const SHA = 'd'.repeat(64);
@@ -24,7 +25,7 @@ describe('replayToolRound', () => {
     expect(replayed.calls[0]?.result).toBe('ok');
   });
 
-  it('leaves the file observations out of what is replayed', () => {
+  it('keeps observations internally until context compaction', () => {
     const replayed = replayToolRound({
       content: '',
       calls: [
@@ -37,6 +38,12 @@ describe('replayToolRound', () => {
       ],
     });
 
-    expect(replayed.calls[0]).not.toHaveProperty('observations');
+    expect(replayed.calls[0]?.observations).toEqual([{ path: 'a', sha: SHA, complete: true, origin: 'read' }]);
+
+    const compacted = compactHistory([{ role: 'assistant', content: '', toolRounds: [replayed] }]);
+
+    expect(compacted[0]?.toolRounds?.[0]?.calls[0]).not.toHaveProperty('observations');
+    expect(compacted[0]?.toolRounds?.[0]?.calls[0]?.result).toBe('ok');
+    expect(replayed.calls[0]?.observations).toHaveLength(1);
   });
 });

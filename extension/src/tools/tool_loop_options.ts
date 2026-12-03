@@ -1,4 +1,5 @@
 import type { ToolCall, ToolExecutionResult, ToolRegistry, ToolRound } from '.';
+import { compactFileResults } from './compact_file_results';
 import { MAX_CALLS_PER_ROUND } from './tool_loop_limits';
 import { serializeToolResult, toolFailure } from './tool_result';
 
@@ -25,10 +26,25 @@ export async function runToolLoop<TMessage>(options: ToolLoopOptions<TMessage>):
   const { messages, tools, maxRounds } = options;
   // Calls with side effects whose outcome is uncertain: not repeated until the state has been inspected.
   const uncertain = new Set<string>();
+  const deliveredCalls: {
+    call: ToolRound['calls'][number];
+    messageIndex: number;
+    originalCall: ToolCall;
+  }[] = [];
 
   for (let round = 0; round <= maxRounds; round++) {
     if (options.signal?.aborted) {
       throw new Error('Generation aborted');
+    }
+
+    const compacted = compactFileResults(deliveredCalls.map((entry) => entry.call));
+
+    for (const [index, entry] of deliveredCalls.entries()) {
+      const result = compacted[index];
+
+      if (result !== undefined && result !== entry.call.result) {
+        messages[entry.messageIndex] = options.toolMessage(entry.originalCall, result);
+      }
     }
 
     const contextFull =
@@ -90,13 +106,20 @@ export async function runToolLoop<TMessage>(options: ToolLoopOptions<TMessage>):
         const observations = tools.takeObservations();
 
         options.onToolResult?.(call, result);
-        messages.push(options.toolMessage(call, serialized));
-        toolRound.calls.push({
+        const recorded = {
           name: call.name,
           arguments: call.arguments,
           result: serialized,
           ...(observations.length > 0 && { observations }),
+        };
+
+        deliveredCalls.push({
+          call: recorded,
+          messageIndex: messages.length,
+          originalCall: call,
         });
+        messages.push(options.toolMessage(call, serialized));
+        toolRound.calls.push(recorded);
       }
     } finally {
       if (toolRound.calls.length > 0) {
