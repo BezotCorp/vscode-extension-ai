@@ -252,7 +252,7 @@ describe('OllamaProvider', () => {
       ]);
     });
 
-    it('tells the model when repository hooks are declared but inactive without exposing hook contents', async () => {
+    it('keeps repository-managed policy visible when its hook automation is inactive', async () => {
       fetchMock.mockResolvedValueOnce(ndjson({ done: true }));
 
       await new OllamaProvider(makeConfig()).streamChat(
@@ -266,6 +266,25 @@ describe('OllamaProvider', () => {
                 active: false,
                 installationAvailable: true,
               },
+              capabilities: [
+                {
+                  kind: 'format',
+                  source: 'repository-hooks',
+                  management: 'repository',
+                  automation: {
+                    trigger: 'pre-commit',
+                    active: false,
+                  },
+                },
+                {
+                  kind: 'test',
+                  source: 'repository-hooks',
+                  automation: {
+                    trigger: 'pre-push',
+                    active: false,
+                  },
+                },
+              ],
             },
           },
         }),
@@ -274,13 +293,16 @@ describe('OllamaProvider', () => {
 
       const system = body(1).messages[0].content as string;
 
+      expect(system).toContain('Formatting is repository-managed.');
       expect(system).toContain('Repository hooks are defined but inactive.');
-      expect(system).toContain('install_repository_hooks is available');
+      expect(system).toContain('A repository-provided hook installation mechanism exists.');
+      expect(system).not.toContain('Tests are automated');
+      expect(system).not.toContain('install_repository_hooks is available');
       expect(system).not.toContain('.githooks/install');
       expect(system).not.toContain('standardizer fix');
     });
 
-    it('injects only the useful effects of active repository hooks', async () => {
+    it('injects compact capability guidance for active repository automation', async () => {
       fetchMock.mockResolvedValueOnce(ndjson({ done: true }));
 
       await new OllamaProvider(makeConfig()).streamChat(
@@ -292,8 +314,35 @@ describe('OllamaProvider', () => {
               hooks: {
                 declared: true,
                 active: true,
-                effects: ['pre-commit: repository-managed formatting and fixes', 'pre-push: tests and validation'],
+                installationAvailable: true,
               },
+              capabilities: [
+                {
+                  kind: 'format',
+                  source: 'repository-hooks',
+                  management: 'repository',
+                  automation: {
+                    trigger: 'pre-commit',
+                    active: true,
+                  },
+                },
+                {
+                  kind: 'validate',
+                  source: 'repository-hooks',
+                  automation: {
+                    trigger: 'pre-push',
+                    active: true,
+                  },
+                },
+                {
+                  kind: 'test',
+                  source: 'repository-hooks',
+                  automation: {
+                    trigger: 'pre-push',
+                    active: true,
+                  },
+                },
+              ],
             },
           },
         }),
@@ -302,10 +351,13 @@ describe('OllamaProvider', () => {
 
       const system = body(1).messages[0].content as string;
 
+      expect(system).toContain('Formatting is repository-managed.');
+      expect(system).toContain('Validation is automated by active repository hooks.');
+      expect(system).toContain('Tests are automated by active repository hooks.');
       expect(system).toContain('Repository hooks are active.');
-      expect(system).toContain('pre-commit: repository-managed formatting and fixes.');
-      expect(system).toContain('pre-push: tests and validation.');
+      expect(system).not.toContain('repository-hooks');
       expect(system).not.toContain('.githooks');
+      expect(system).not.toContain('standardizer');
     });
 
     it('leaves repository guidance out when the context filter excludes it', async () => {

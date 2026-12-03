@@ -10,7 +10,7 @@ import { buildAiContext, estimatedCharacterBudget } from '../context';
 import { t } from '../i18n';
 import type { McpManager } from '../mcp';
 import type { PermissionStore } from '../permissions';
-import type { ChatHistoryMessage } from '../providers/chat_history_message';
+import type { ModelContextMessage } from '../providers/model_context_message';
 import { createProvider } from '../providers/provider_factory';
 import {
   createDefaultToolRegistry,
@@ -251,8 +251,8 @@ export class GenerationController {
 }
 
 // Keeps the most recent turns that fit the budget, so long conversations do not overflow the model context.
-function selectHistory(messages: ChatMessage[], budget: number): ChatHistoryMessage[] {
-  const selected: ChatHistoryMessage[] = [];
+function selectHistory(messages: ChatMessage[], budget: number): ModelContextMessage[] {
+  const selected: ModelContextMessage[] = [];
   let characters = 0;
 
   for (const message of [...messages].reverse()) {
@@ -286,7 +286,7 @@ function selectHistory(messages: ChatMessage[], budget: number): ChatHistoryMess
   return compactHistory(selected);
 }
 
-function toHistoryMessage(message: ChatMessage): ChatHistoryMessage {
+function toHistoryMessage(message: ChatMessage): ModelContextMessage {
   if (!message.toolRounds?.length) {
     return { role: message.role, content: message.content };
   }
@@ -298,7 +298,7 @@ function toHistoryMessage(message: ChatMessage): ChatHistoryMessage {
   };
 }
 
-function historySize(message: ChatHistoryMessage): number {
+function historySize(message: ModelContextMessage): number {
   const rounds = (message.toolRounds ?? []).reduce(
     (total, round) => total + round.content.length + round.calls.reduce((sum, call) => sum + call.result.length, 0),
     0,

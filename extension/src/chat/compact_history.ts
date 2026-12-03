@@ -1,7 +1,7 @@
-import type { ChatHistoryMessage } from '../providers/chat_history_message';
+import type { ModelContextMessage } from '../providers/model_context_message';
 import { compactFileResults } from '../tools/compact_file_results';
 
-export function compactHistory(history: readonly ChatHistoryMessage[]): ChatHistoryMessage[] {
+export function compactHistory(history: readonly ModelContextMessage[]): ModelContextMessage[] {
   const calls = history.flatMap((message) => (message.toolRounds ?? []).flatMap((round) => round.calls));
   const results = compactFileResults(calls);
   let index = 0;

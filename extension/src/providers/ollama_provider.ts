@@ -1,15 +1,14 @@
 import type { ExtensionConfig } from '../config/extension_config';
-import type { AiContext, ContextFile, ContextFilter, ContextSource } from '../context';
 import { estimatedCharacterBudget } from '../context';
 import { t } from '../i18n';
 import { runToolLoop, type ToolDefinition, type ToolRegistry } from '../tools';
 import type { AiProvider } from './ai_provider';
-import type { ChatHistoryMessage } from './chat_history_message';
 import type { ChatRequest } from './chat_request';
 import type { ChatResult } from './chat_result';
 import type { ChatStreamHandler } from './chat_stream_handler';
 import { MAX_TOOL_ROUNDS, SYSTEM_PROMPT_SHARE, TOOL_CONTEXT_SHARE, TOOL_RESULT_SHARE } from './ollama_limits';
 import type { OllamaMessage } from './ollama_message';
+import { buildOllamaMessages } from './ollama_messages';
 import { CAPABILITY_GUIDE, NO_TOOLS_GUIDE, TOOL_RESULT_GUIDE } from './ollama_prompt_guides';
 import type { OllamaResponse } from './ollama_response';
 import type { OllamaStreamResponse } from './ollama_stream_response';
@@ -96,7 +95,7 @@ export class OllamaProvider implements AiProvider {
         model: this.config.model,
         stream: false,
         options: { num_ctx: numCtx },
-        messages: buildMessages(request, false, systemPromptLimit(numCtx)),
+        messages: buildOllamaMessages(request, false, systemPromptLimit(numCtx), buildGuide(request, false)),
       }),
     });
 
@@ -139,7 +138,12 @@ export class OllamaProvider implements AiProvider {
     const numCtx = await this.resolveContextTokens(signal);
 
     await runToolLoop<OllamaMessage>({
-      messages: buildMessages(request, tools !== undefined, systemPromptLimit(numCtx)),
+      messages: buildOllamaMessages(
+        request,
+        tools !== undefined,
+        systemPromptLimit(numCtx),
+        buildGuide(request, tools !== undefined),
+      ),
       tools,
       maxRounds: MAX_TOOL_ROUNDS,
       signal,
@@ -291,115 +295,6 @@ function systemPromptLimit(numCtx: number): number {
   return estimatedCharacterBudget(numCtx, SYSTEM_PROMPT_SHARE);
 }
 
-function buildMessages(request: ChatRequest, withTools: boolean, systemLimit: number): OllamaMessage[] {
-  return [
-    {
-      role: 'system',
-      content: buildSystemPrompt(
-        request.context,
-        request.contextFilter ?? 'all',
-        buildGuide(request, withTools),
-        systemLimit,
-      ),
-    },
-    ...(request.history ?? []).flatMap((message) => historyMessages(message, withTools)),
-    {
-      role: 'user',
-      content: request.message,
-    },
-  ];
-}
-
-function historyMessages(message: ChatHistoryMessage, withTools: boolean): OllamaMessage[] {
-  const hasText = message.content.trim() !== '';
-  const closing: OllamaMessage[] = hasText ? [{ role: message.role, content: message.content }] : [];
-
-  // Without tools in this request, earlier tool traffic would be unexplained noise (or rejected by the model).
-  if (!withTools || !message.toolRounds?.length) {
-    return closing;
-  }
-
-  const rounds = message.toolRounds.flatMap((round): OllamaMessage[] => [
-    {
-      role: 'assistant',
-      content: round.content,
-      tool_calls: round.calls.map((call) => ({
-        function: { name: call.name, arguments: call.arguments },
-      })),
-    },
-    ...round.calls.map(
-      (call): OllamaMessage => ({
-        role: 'tool',
-        tool_name: call.name,
-        content: call.result,
-      }),
-    ),
-  ]);
-
-  return [...rounds, ...closing];
-}
-
-// Context sources are filtered independently from context collection. Today every available source is injected
-// by default. A future symbolic or automatic selector can provide a narrower ContextFilter without changing AiContext.
-function buildSystemPrompt(context: AiContext, filter: ContextFilter, guide: string, limit: number): string {
-  const full = composeSystemPrompt(context, filter, guide);
-
-  if (full.length <= limit) {
-    return full;
-  }
-
-  const activeFile = context.editor.activeFile;
-
-  if (!includesContextSource(filter, 'editor') || !activeFile) {
-    return full;
-  }
-
-  const room = Math.max(limit - (full.length - (activeFile.content ?? '').length), 0);
-  const shrunk: AiContext = {
-    ...context,
-    editor: {
-      ...context.editor,
-      activeFile: {
-        ...activeFile,
-        content: cut(activeFile.content ?? '', room),
-      },
-    },
-  };
-
-  return composeSystemPrompt(shrunk, filter, guide);
-}
-
-function cut(text: string, maxChars: number): string {
-  return text.length <= maxChars ? text : `${text.slice(0, maxChars)}\n/* cut to fit the model context */`;
-}
-
-function composeSystemPrompt(context: AiContext, filter: ContextFilter, guide: string): string {
-  const parts = [
-    'You are BezotCorp AI, a coding assistant inside VS Code.',
-    'Answer clearly and focus on practical code help.',
-  ];
-
-  parts.push(guide);
-
-  if (includesContextSource(filter, 'repository') && context.repository) {
-    const guidance = formatRepositoryGuidance(context.repository);
-
-    if (guidance) {
-      parts.push(guidance);
-    }
-  }
-
-  if (includesContextSource(filter, 'editor') && context.editor.activeFile) {
-    parts.push(formatFile('Active file', context.editor.activeFile));
-  }
-
-  return parts.join('\n\n');
-}
-
-function includesContextSource(filter: ContextFilter, source: ContextSource): boolean {
-  return filter === 'all' || filter.includes(source);
-}
-
 function buildGuide(request: ChatRequest, withTools: boolean): string {
   if (!withTools) {
     return NO_TOOLS_GUIDE;
@@ -412,41 +307,4 @@ function buildGuide(request: ChatRequest, withTools: boolean): string {
       : '';
 
   return `${CAPABILITY_GUIDE}${notOffered}\n${TOOL_RESULT_GUIDE}`;
-}
-
-function formatFile(label: string, file: ContextFile): string {
-  if (file.withheld === 'protected') {
-    return `${label}: ${file.path}
-Language: ${file.languageId}
-Content withheld: this is a protected resource. Use read_file if you need it; the user will be asked.`;
-  }
-
-  return `${label}: ${file.path}
-Language: ${file.languageId}
-
-\`\`\`${file.languageId}
-${file.content}
-\`\`\``;
-}
-
-function formatRepositoryGuidance(repository: AiContext['repository']): string | undefined {
-  if (!repository?.hooks?.declared) {
-    return undefined;
-  }
-
-  if (!repository.hooks.active) {
-    return [
-      'Repository guidance:',
-      '- Repository hooks are defined but inactive. Do not assume their automation will run.',
-      ...(repository.hooks.installationAvailable
-        ? ['- install_repository_hooks is available to activate the repository-provided hooks.']
-        : []),
-    ].join('\n');
-  }
-
-  return [
-    'Repository guidance:',
-    '- Repository hooks are active.',
-    ...(repository.hooks.effects ?? []).map((effect) => `- ${effect}.`),
-  ].join('\n');
 }

@@ -25,7 +25,7 @@ describe('repository guidance', () => {
     expect(await collectRepositoryContext()).toEqual({ root });
   });
 
-  it('reports declared hooks as inactive without exposing their implementation', async () => {
+  it('keeps declared policy separate from inactive automation', async () => {
     await declareHooks();
 
     expect(await collectRepositoryContext()).toEqual({
@@ -35,10 +35,29 @@ describe('repository guidance', () => {
         active: false,
         installationAvailable: true,
       },
+      capabilities: [
+        {
+          kind: 'format',
+          source: 'repository-hooks',
+          management: 'repository',
+          automation: {
+            trigger: 'pre-commit',
+            active: false,
+          },
+        },
+        {
+          kind: 'test',
+          source: 'repository-hooks',
+          automation: {
+            trigger: 'pre-push',
+            active: false,
+          },
+        },
+      ],
     });
   });
 
-  it('reports only useful effects once repository hooks are active', async () => {
+  it('marks hook automation active without changing the repository policy', async () => {
     await declareHooks();
     await git('config', '--local', 'core.hooksPath', '.githooks');
 
@@ -47,8 +66,80 @@ describe('repository guidance', () => {
       hooks: {
         declared: true,
         active: true,
-        effects: ['pre-commit: repository-managed formatting and fixes', 'pre-push: tests and validation'],
+        installationAvailable: true,
       },
+      capabilities: [
+        {
+          kind: 'format',
+          source: 'repository-hooks',
+          management: 'repository',
+          automation: {
+            trigger: 'pre-commit',
+            active: true,
+          },
+        },
+        {
+          kind: 'test',
+          source: 'repository-hooks',
+          automation: {
+            trigger: 'pre-push',
+            active: true,
+          },
+        },
+      ],
+    });
+  });
+
+  it('recognizes declared hooks even when no installer is available', async () => {
+    const directory = path.join(root, '.githooks');
+
+    await fs.mkdir(directory);
+    await fs.writeFile(path.join(directory, 'pre-commit'), '#!/bin/sh\nstandardizer fix\n');
+
+    expect(await collectRepositoryContext()).toEqual({
+      root,
+      hooks: {
+        declared: true,
+        active: false,
+        installationAvailable: false,
+      },
+      capabilities: [
+        {
+          kind: 'format',
+          source: 'repository-hooks',
+          management: 'repository',
+          automation: {
+            trigger: 'pre-commit',
+            active: false,
+          },
+        },
+      ],
+    });
+  });
+
+  it('detects validation automation independently from tests and formatting', async () => {
+    const directory = path.join(root, '.githooks');
+
+    await fs.mkdir(directory);
+    await fs.writeFile(path.join(directory, 'pre-push'), '#!/bin/sh\ncargo clippy --locked\n');
+
+    expect(await collectRepositoryContext()).toEqual({
+      root,
+      hooks: {
+        declared: true,
+        active: false,
+        installationAvailable: false,
+      },
+      capabilities: [
+        {
+          kind: 'validate',
+          source: 'repository-hooks',
+          automation: {
+            trigger: 'pre-push',
+            active: false,
+          },
+        },
+      ],
     });
   });
 });

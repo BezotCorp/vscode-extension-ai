@@ -3,10 +3,21 @@ import * as vscode from 'vscode';
 
 import { baseEnvironment } from '../tools/base_environment';
 import { runProcess } from '../tools/local/process/run_process';
+import type {
+  RepositoryAutomationTrigger,
+  RepositoryCapability,
+  RepositoryCapabilityKind,
+} from './repository_capability';
 import type { RepositoryContext } from './repository_context';
 
 const GIT_TIMEOUT_MS = 5_000;
 const MAX_HOOK_BYTES = 64 * 1024;
+const HOOK_CAPABILITY_SOURCE = 'repository-hooks';
+
+type DeclaredHook = {
+  uri: vscode.Uri;
+  trigger: RepositoryAutomationTrigger;
+};
 
 export async function collectRepositoryContext(): Promise<RepositoryContext | undefined> {
   const folder = vscode.workspace.workspaceFolders?.find((candidate) => candidate.uri.scheme === 'file');
@@ -27,38 +38,72 @@ export async function collectRepositoryContext(): Promise<RepositoryContext | un
     isFile(prePush),
   ]);
 
-  const declared = hasInstaller && (hasPreCommit || hasPrePush);
+  const declaredHooks: DeclaredHook[] = [
+    ...(hasPreCommit ? [{ uri: preCommit, trigger: 'pre-commit' as const }] : []),
+    ...(hasPrePush ? [{ uri: prePush, trigger: 'pre-push' as const }] : []),
+  ];
 
-  if (!declared) {
+  if (declaredHooks.length === 0) {
     return { root };
   }
 
   const active = await hooksAreActive(root);
-
-  if (!active) {
-    return {
-      root,
-      hooks: {
-        declared: true,
-        active: false,
-        installationAvailable: true,
-      },
-    };
-  }
-
-  const effects = (
-    await Promise.all([
-      hasPreCommit ? describeHook(preCommit, 'pre-commit') : undefined,
-      hasPrePush ? describeHook(prePush, 'pre-push') : undefined,
-    ])
-  ).filter((effect): effect is string => effect !== undefined);
+  const capabilities = (await Promise.all(declaredHooks.map((hook) => capabilitiesFromHook(hook, active)))).flat();
 
   return {
     root,
     hooks: {
       declared: true,
-      active: true,
-      ...(effects.length > 0 ? { effects } : {}),
+      active,
+      installationAvailable: hasInstaller,
+    },
+    ...(capabilities.length > 0 ? { capabilities } : {}),
+  };
+}
+
+async function capabilitiesFromHook(hook: DeclaredHook, active: boolean): Promise<RepositoryCapability[]> {
+  const text = await readSmallText(hook.uri);
+
+  if (text === undefined) {
+    return [];
+  }
+
+  const capabilities: RepositoryCapability[] = [];
+
+  if (/\bstandardizer\s+fix\b/.test(text)) {
+    capabilities.push({
+      kind: 'format',
+      source: HOOK_CAPABILITY_SOURCE,
+      management: 'repository',
+      automation: {
+        trigger: hook.trigger,
+        active,
+      },
+    });
+  }
+
+  if (/\b(test|test-integration|vitest|cargo\s+test|pytest|phpunit)\b/i.test(text)) {
+    capabilities.push(automatedCapability('test', hook.trigger, active));
+  }
+
+  if (/\bcargo\s+(check|clippy)\b|\btsc\b|\b(?:pnpm|npm|yarn)\s+(?:run\s+)?(?:lint|check|typecheck)\b/i.test(text)) {
+    capabilities.push(automatedCapability('validate', hook.trigger, active));
+  }
+
+  return capabilities;
+}
+
+function automatedCapability(
+  kind: RepositoryCapabilityKind,
+  trigger: RepositoryAutomationTrigger,
+  active: boolean,
+): RepositoryCapability {
+  return {
+    kind,
+    source: HOOK_CAPABILITY_SOURCE,
+    automation: {
+      trigger,
+      active,
     },
   };
 }
@@ -83,30 +128,6 @@ async function hooksAreActive(root: string): Promise<boolean> {
   }
 
   return samePath(path.resolve(root, configured), path.join(root, '.githooks'));
-}
-
-async function describeHook(uri: vscode.Uri, name: string): Promise<string | undefined> {
-  const text = await readSmallText(uri);
-
-  if (text === undefined) {
-    return `${name} validation is active`;
-  }
-
-  const effects: string[] = [];
-
-  if (/\bstandardizer\s+fix\b/.test(text)) {
-    effects.push('repository-managed formatting and fixes');
-  }
-
-  if (/\b(test|test-integration|vitest|cargo\s+test|pytest|phpunit)\b/i.test(text)) {
-    effects.push('tests and validation');
-  }
-
-  if (effects.length === 0) {
-    return `${name} repository automation is active`;
-  }
-
-  return `${name}: ${effects.join(', ')}`;
 }
 
 async function readSmallText(uri: vscode.Uri): Promise<string | undefined> {
