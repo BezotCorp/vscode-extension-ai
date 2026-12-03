@@ -135,11 +135,30 @@ deactivates normally.
 
 ### Execution security
 
-External programs are not currently isolated by an operating-system sandbox.
-The working directory is a starting location, not a filesystem security
-boundary.
+General program execution supports optional Linux isolation through
+Bubblewrap (`/usr/bin/bwrap`).
 
-An authorized program may access files outside the workspace, invoke other
+The user-only `bezotcorpAi.processIsolation` setting supports:
+
+- `disabled`: ordinary execution without operating-system isolation.
+- `workspace`: a read-only host filesystem, writable workspace and private
+  temporary storage.
+- `workspaceOffline`: workspace isolation with a separate network namespace.
+
+Isolation is disabled by default. When enabled, execution does not fall
+back to unrestricted execution if Bubblewrap is missing, initialization
+fails or the operating system is unsupported.
+
+This is primarily filesystem write isolation, not a complete confidentiality
+boundary. Host files remain readable, and existing IPC endpoints or other
+host interfaces may require additional restrictions. Individual protected
+paths inside the writable workspace are not enforced by this isolation.
+
+Dedicated Git tools and MCP servers retain their existing execution policies.
+Some development tools may need additional writable cache locations, which
+are not currently granted.
+
+An authorized, unrestricted program may access files outside the workspace, invoke other
 programs, use the network or modify files directly. Such changes do not pass
 through the extension's file-version checks, write state machine or backup
 pipeline. Protected-path rules and individual Git tool permissions do not

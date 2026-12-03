@@ -9,6 +9,7 @@ import type { ToolExecutionContext } from '../../tool_execution_context';
 import type { ToolExecutionResult } from '../../tool_execution_result';
 import { readNumberArg, readStringArg } from '../../tool_input';
 import { toolFailure, toolSuccess } from '../../tool_result';
+import { getProcessIsolationMode } from './process_isolation_setting';
 import { processManager } from './process_manager';
 import { runProcess } from './run_process';
 
@@ -124,7 +125,30 @@ export class ExecuteCommandTool implements Tool {
       return this.reject('working_directory must remain inside the selected workspace.');
     }
 
-    const command = JSON.stringify({ executable, args, cwd });
+    const isolationMode = getProcessIsolationMode();
+
+    if (isolationMode !== 'disabled' && process.platform !== 'linux') {
+      return toolFailure('error', this.id, cwd, {
+        reason: 'isolation_unavailable',
+        message: 'The configured process isolation is unavailable on this operating system.',
+        executed: false,
+        retryable: false,
+      });
+    }
+
+    const command = JSON.stringify({
+      executable,
+      args,
+      cwd,
+      isolation: isolationMode,
+    });
+
+    const warning =
+      isolationMode === 'disabled'
+        ? t('dialog.processWarning')
+        : isolationMode === 'workspaceOffline'
+          ? t('dialog.processIsolationOffline')
+          : t('dialog.processIsolationWorkspace');
 
     if (command.length > 8000) {
       return this.reject('The command is too long to present for authorization.');
@@ -143,7 +167,7 @@ export class ExecuteCommandTool implements Tool {
           },
         ],
         effects: ['process:execute'],
-        warning: `${t('dialog.processWarning')}\n${command}`,
+        warning: `${warning}\n${command}`,
       },
       context?.signal,
     );
@@ -153,6 +177,10 @@ export class ExecuteCommandTool implements Tool {
       args,
       cwd,
       env: baseEnvironment(),
+      isolation: {
+        mode: isolationMode,
+        workspace,
+      },
       timeoutMs,
       signal: context?.signal,
     };

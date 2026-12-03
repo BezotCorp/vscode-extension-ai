@@ -61,6 +61,22 @@
           "default": "qwen2.5-coder:7b",
           "description": "%config.model.description%"
         },
+        "bezotcorpAi.processIsolation": {
+          "type": "string",
+          "scope": "application",
+          "default": "disabled",
+          "enum": [
+            "disabled",
+            "workspace",
+            "workspaceOffline"
+          ],
+          "enumDescriptions": [
+            "%config.processIsolation.disabled%",
+            "%config.processIsolation.workspace%",
+            "%config.processIsolation.workspaceOffline%"
+          ],
+          "description": "%config.processIsolation.description%"
+        },
         "bezotcorpAi.autonomyMode": {
           "type": "string",
           "scope": "application",

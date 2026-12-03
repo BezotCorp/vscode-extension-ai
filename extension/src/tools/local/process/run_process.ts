@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { KILL_GRACE_MS } from '../../../process_limits';
 import { BoundedText } from './bounded_text';
+import { isolatedProcessOptions } from './isolated_process_options';
 import type { ProcessRunOptions } from './process_run_options';
 import type { ProcessRunResult } from './process_run_result';
 
@@ -28,10 +29,25 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
       return;
     }
 
-    const child = spawn(options.executable, options.args, {
-      cwd: options.cwd,
+    let launch: ProcessRunOptions;
+
+    try {
+      launch = isolatedProcessOptions(options);
+    } catch (error) {
+      finish({
+        started: false,
+        spawnError: {
+          code: 'ISOLATION_UNAVAILABLE',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      });
+      return;
+    }
+
+    const child = spawn(launch.executable, launch.args, {
+      cwd: launch.cwd,
       shell: false,
-      env: options.env,
+      env: launch.env,
       // Own process group on POSIX so cancellation also stops child processes.
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
