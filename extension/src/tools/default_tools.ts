@@ -1,5 +1,6 @@
 import type { FileObservation } from './file_observation';
 import {
+  CheckCodeTool,
   CreateFilesTool,
   CreateFileTool,
   DeleteFilesTool,
@@ -62,6 +63,7 @@ export function createBuiltInTools(
     new DeleteFilesTool(deleteFile),
     moveFile,
     new MoveFilesTool(moveFile),
+    new CheckCodeTool(accessGuard),
     new WebFetchTool(accessGuard),
     new GitStatusTool(accessGuard),
     new GitDiffTool(accessGuard),
