@@ -1,0 +1,9 @@
+src/**
+node_modules/**
+coverage/**
+tsconfig.json
+vitest.config.mjs
+.releaserc.cjs
+release.package.config.cjs
+release.publish.config.cjs
+*.vsix

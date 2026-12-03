@@ -22,7 +22,7 @@ runs:
 
     - name: Install Standardizer
       shell: bash
-      run: cargo install --locked --version 1.0.0 standardizer
+      run: cargo install --locked --version 1.2.0 standardizer
 
     - name: Check project conformity
       shell: bash
@@ -41,8 +41,8 @@ runs:
 
     - name: Compile TypeScript
       shell: bash
-      run: pnpm compile
+      run: pnpm --dir extension compile
 
     - name: Run TypeScript tests
       shell: bash
-      run: pnpm test
+      run: pnpm --dir extension test

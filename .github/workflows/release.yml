@@ -53,11 +53,11 @@ jobs:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           VSCE_TARGET: ${{ matrix.target }}
           BEZOTCORP_RELEASE_PHASE: package
-        run: pnpm run release
+        run: pnpm --dir extension run release
 
       - name: Record platform result
         shell: bash
-        run: cargo run --release --quiet --locked --package release-preparer -- record .release-state "${{ matrix.target }}" "$GITHUB_SHA" . .
+        run: cargo run --release --quiet --locked --package release-preparer -- record .release-state "${{ matrix.target }}" "$GITHUB_SHA" extension extension
 
       - name: Upload platform state
         uses: actions/upload-artifact@v4
@@ -69,22 +69,22 @@ jobs:
           retention-days: 1
 
       - name: Upload VSIX
-        if: hashFiles('*.vsix') != ''
+        if: hashFiles('extension/*.vsix') != ''
         uses: actions/upload-artifact@v4
         with:
           name: vsix-${{ matrix.target }}
-          path: '*.vsix'
+          path: "extension/*.vsix"
           if-no-files-found: error
           retention-days: 1
 
       - name: Upload prepared manifest
-        if: strategy.job-index == 0 && hashFiles('*.vsix') != ''
+        if: strategy.job-index == 0 && hashFiles('extension/*.vsix') != ''
         uses: actions/upload-artifact@v4
         with:
           name: release-manifest
           path: |
-            package.json
-            CHANGELOG.md
+            extension/package.json
+            extension/CHANGELOG.md
           if-no-files-found: error
           retention-days: 1
 
@@ -142,6 +142,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: vsix-*
+          path: extension
           merge-multiple: true
 
       - name: Download prepared manifest
@@ -153,14 +154,14 @@ jobs:
 
       - name: Verify release artifacts
         if: steps.decision.outputs.publish == 'true'
-        run: cargo run --release --quiet --locked --package release-preparer -- verify .release-state .github/release-platforms.json "$GITHUB_SHA" .release-prepared .
+        run: cargo run --release --quiet --locked --package release-preparer -- verify .release-state .github/release-platforms.json "$GITHUB_SHA" .release-prepared extension
 
       - name: Restore prepared version
         if: steps.decision.outputs.publish == 'true'
         shell: bash
         run: |
-          cp .release-prepared/package.json package.json
-          cp .release-prepared/CHANGELOG.md CHANGELOG.md
+          cp .release-prepared/package.json extension/package.json
+          cp .release-prepared/CHANGELOG.md extension/CHANGELOG.md
 
       - name: Publish to registries and GitHub
         if: steps.decision.outputs.publish == 'true'
@@ -173,4 +174,4 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w 0)"
-          pnpm run release
+          pnpm --dir extension run release

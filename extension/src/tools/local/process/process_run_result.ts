@@ -1,5 +1,5 @@
-export type GitRunResult = {
-  // False when git could not be launched at all (for example it is not installed).
+export type ProcessRunResult = {
+  // False when the process could not be launched at all (for example it is not installed).
   started: boolean;
   spawnError?: { code?: string; message: string };
   exitCode: number | null;

@@ -1,19 +1,15 @@
 import { spawn } from 'node:child_process';
 import { KILL_GRACE_MS } from '../../../process_limits';
-import { baseEnvironment } from '../../base_environment';
 import { BoundedText } from './bounded_text';
-import type { GitRunOptions } from './git_run_options';
-import type { GitRunResult } from './git_run_result';
-import { SAFETY_OPTIONS } from './git_safety_options';
+import type { ProcessRunOptions } from './process_run_options';
+import type { ProcessRunResult } from './process_run_result';
 
-// The only program the extension starts for git tools is git itself, without a shell, with arguments the tools
-// built from validated parameters. There is no way to pass a program name or a raw command line.
-export function runGit(options: GitRunOptions): Promise<GitRunResult> {
+export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult> {
   return new Promise((resolve) => {
     const startedAt = Date.now();
     const stdout = new BoundedText();
     const stderr = new BoundedText();
-    const finish = (partial: Partial<GitRunResult>) =>
+    const finish = (partial: Partial<ProcessRunResult>) =>
       resolve({
         started: true,
         exitCode: null,
@@ -32,26 +28,11 @@ export function runGit(options: GitRunOptions): Promise<GitRunResult> {
       return;
     }
 
-    const child = spawn('git', [...SAFETY_OPTIONS, ...options.args], {
+    const child = spawn(options.executable, options.args, {
       cwd: options.cwd,
       shell: false,
-      env: {
-        ...baseEnvironment([
-          'SSH_AUTH_SOCK',
-          'XDG_CONFIG_HOME',
-          'GIT_AUTHOR_NAME',
-          'GIT_AUTHOR_EMAIL',
-          'GIT_COMMITTER_NAME',
-          'GIT_COMMITTER_EMAIL',
-        ]),
-        // No prompt can be answered: a missing credential or an editor request must fail, not hang.
-        GIT_TERMINAL_PROMPT: '0',
-        GIT_EDITOR: 'true',
-        GIT_PAGER: 'cat',
-        LC_MESSAGES: 'C',
-        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
-      },
-      // Own process group on POSIX so a timeout or cancellation also stops git's children (ssh, hooks).
+      env: options.env,
+      // Own process group on POSIX so cancellation also stops child processes.
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });

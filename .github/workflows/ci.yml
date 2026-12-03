@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           if [[ '${{ matrix.target }}' == 'universal' ]]; then
-            pnpm run package
+            pnpm --dir extension run package
           else
-            pnpm run package --target '${{ matrix.target }}'
+            pnpm --dir extension run package --target '${{ matrix.target }}'
           fi

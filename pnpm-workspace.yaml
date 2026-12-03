@@ -1,5 +1,5 @@
 packages:
-  - "."
+  - "extension"
 
 onlyBuiltDependencies:
   - "@vscode/vsce-sign"
@@ -15,3 +15,14 @@ minimumReleaseAgeExclude:
   - "@vitest/spy@5.1.1"
   - vitest@5.1.1
   - "@vitest/coverage-v8@5.1.1"
+  - "@biomejs/biome@2.6.10"
+  - "@biomejs/cli-android-arm64@2.6.10"
+  - "@biomejs/cli-android-x64@2.6.10"
+  - "@biomejs/cli-darwin-arm64@2.6.10"
+  - "@biomejs/cli-darwin-x64@2.6.10"
+  - "@biomejs/cli-linux-arm64-musl@2.6.10"
+  - "@biomejs/cli-linux-arm64@2.6.10"
+  - "@biomejs/cli-linux-x64-musl@2.6.10"
+  - "@biomejs/cli-linux-x64@2.6.10"
+  - "@biomejs/cli-win32-arm64@2.6.10"
+  - "@biomejs/cli-win32-x64@2.6.10"
