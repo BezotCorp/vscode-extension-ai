@@ -19,11 +19,12 @@ export async function listToolPermissions(
       name: tool.id,
       // The summary is shown to the user in their language; the tool's own description is written for the model.
       description: summarize(tool.id, tool.description),
-      group: tool.id.startsWith('git_')
-        ? t('group.git')
-        : tool.id === 'web_fetch'
-          ? t('group.network')
-          : t('group.files'),
+      group:
+        tool.id.startsWith('git_') || tool.id === 'install_repository_hooks'
+          ? t('group.git')
+          : tool.id === 'web_fetch'
+            ? t('group.network')
+            : t('group.files'),
       defaultPolicy: tool.permissionDefault,
     }));
   const order = [t('group.files'), t('group.git'), t('group.network')];

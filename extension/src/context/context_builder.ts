@@ -3,12 +3,16 @@ import * as vscode from 'vscode';
 import { isProtectedResource } from '../permissions';
 import { truncateContent } from '../workspace';
 import type { AiContext, ContextFile } from '.';
+import { collectRepositoryContext } from './repository_guidance';
 
 export async function buildAiContext(): Promise<AiContext> {
+  const repository = await collectRepositoryContext();
+
   return {
     editor: {
       activeFile: getActiveFile(),
     },
+    ...(repository ? { repository } : {}),
   };
 }
 

@@ -31,6 +31,7 @@ const EXPECTED_TOOLS = [
   'move_file',
   'move_files',
   'check_code',
+  'install_repository_hooks',
   'web_fetch',
   'git_status',
   'git_diff',
@@ -197,6 +198,7 @@ describe('the tools the extension provides', () => {
         'delete_file',
         'move_file',
         'check_code',
+        'install_repository_hooks',
         'git_status',
         'git_diff',
         'git_log',
@@ -214,6 +216,7 @@ describe('the tools the extension provides', () => {
       ]);
       expect(listed.find((tool) => tool.id === 'read_file')?.group).toBe('group.files');
       expect(listed.find((tool) => tool.id === 'git_add')?.group).toBe('group.git');
+      expect(listed.find((tool) => tool.id === 'install_repository_hooks')?.group).toBe('group.git');
       expect(listed.find((tool) => tool.id === 'web_fetch')?.group).toBe('group.network');
     });
 

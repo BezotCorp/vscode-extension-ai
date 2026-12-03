@@ -11,3 +11,4 @@ export { GitShowTool } from './git_show_tool';
 export { GitStatusTool } from './git_status_tool';
 export { GitSwitchTool } from './git_switch_tool';
 export { GitUnstageTool } from './git_unstage_tool';
+export { InstallRepositoryHooksTool } from './install_repository_hooks_tool';

@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const host = vi.hoisted(() => ({ editor: undefined as unknown }));
 
+vi.mock('../repository_guidance', () => ({
+  collectRepositoryContext: async () => undefined,
+}));
+
 vi.mock('vscode', () => ({
   Uri: { parse: () => undefined },
   window: {

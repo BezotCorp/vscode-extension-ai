@@ -381,6 +381,14 @@ function composeSystemPrompt(context: AiContext, filter: ContextFilter, guide: s
 
   parts.push(guide);
 
+  if (includesContextSource(filter, 'repository') && context.repository) {
+    const guidance = formatRepositoryGuidance(context.repository);
+
+    if (guidance) {
+      parts.push(guidance);
+    }
+  }
+
   if (includesContextSource(filter, 'editor') && context.editor.activeFile) {
     parts.push(formatFile('Active file', context.editor.activeFile));
   }
@@ -419,4 +427,26 @@ Language: ${file.languageId}
 \`\`\`${file.languageId}
 ${file.content}
 \`\`\``;
+}
+
+function formatRepositoryGuidance(repository: AiContext['repository']): string | undefined {
+  if (!repository?.hooks?.declared) {
+    return undefined;
+  }
+
+  if (!repository.hooks.active) {
+    return [
+      'Repository guidance:',
+      '- Repository hooks are defined but inactive. Do not assume their automation will run.',
+      ...(repository.hooks.installationAvailable
+        ? ['- install_repository_hooks is available to activate the repository-provided hooks.']
+        : []),
+    ].join('\n');
+  }
+
+  return [
+    'Repository guidance:',
+    '- Repository hooks are active.',
+    ...(repository.hooks.effects ?? []).map((effect) => `- ${effect}.`),
+  ].join('\n');
 }

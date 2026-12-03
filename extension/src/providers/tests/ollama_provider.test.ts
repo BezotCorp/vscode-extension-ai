@@ -252,6 +252,89 @@ describe('OllamaProvider', () => {
       ]);
     });
 
+    it('tells the model when repository hooks are declared but inactive without exposing hook contents', async () => {
+      fetchMock.mockResolvedValueOnce(ndjson({ done: true }));
+
+      await new OllamaProvider(makeConfig()).streamChat(
+        request({
+          context: {
+            editor: {},
+            repository: {
+              root: '/w',
+              hooks: {
+                declared: true,
+                active: false,
+                installationAvailable: true,
+              },
+            },
+          },
+        }),
+        recorder().handler,
+      );
+
+      const system = body(1).messages[0].content as string;
+
+      expect(system).toContain('Repository hooks are defined but inactive.');
+      expect(system).toContain('install_repository_hooks is available');
+      expect(system).not.toContain('.githooks/install');
+      expect(system).not.toContain('standardizer fix');
+    });
+
+    it('injects only the useful effects of active repository hooks', async () => {
+      fetchMock.mockResolvedValueOnce(ndjson({ done: true }));
+
+      await new OllamaProvider(makeConfig()).streamChat(
+        request({
+          context: {
+            editor: {},
+            repository: {
+              root: '/w',
+              hooks: {
+                declared: true,
+                active: true,
+                effects: ['pre-commit: repository-managed formatting and fixes', 'pre-push: tests and validation'],
+              },
+            },
+          },
+        }),
+        recorder().handler,
+      );
+
+      const system = body(1).messages[0].content as string;
+
+      expect(system).toContain('Repository hooks are active.');
+      expect(system).toContain('pre-commit: repository-managed formatting and fixes.');
+      expect(system).toContain('pre-push: tests and validation.');
+      expect(system).not.toContain('.githooks');
+    });
+
+    it('leaves repository guidance out when the context filter excludes it', async () => {
+      fetchMock.mockResolvedValueOnce(ndjson({ done: true }));
+
+      await new OllamaProvider(makeConfig()).streamChat(
+        request({
+          contextFilter: ['editor'],
+          context: {
+            editor: {},
+            repository: {
+              root: '/w',
+              hooks: {
+                declared: true,
+                active: false,
+                installationAvailable: true,
+              },
+            },
+          },
+        }),
+        recorder().handler,
+      );
+
+      const system = body(1).messages[0].content as string;
+
+      expect(system).not.toContain('Repository guidance:');
+      expect(system).not.toContain('install_repository_hooks');
+    });
+
     it('withholds a protected file and tells the model how to ask for it', async () => {
       fetchMock.mockResolvedValueOnce(ndjson({ done: true }));
 
