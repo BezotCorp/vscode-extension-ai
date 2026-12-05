@@ -26,6 +26,7 @@ import {
   ReadFilesTool,
   ReadFileTool,
   SearchTextTool,
+  TestCodeTool,
   UpdateFilesTool,
   UpdateFileTool,
 } from './local';
@@ -65,6 +66,7 @@ export function createBuiltInTools(
     moveFile,
     new MoveFilesTool(moveFile),
     new CheckCodeTool(accessGuard),
+    new TestCodeTool(accessGuard),
     new InstallRepositoryHooksTool(accessGuard),
     new WebFetchTool(accessGuard),
     new GitStatusTool(accessGuard),
