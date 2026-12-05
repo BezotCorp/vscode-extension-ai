@@ -210,7 +210,7 @@ resolver = "3"
       reason: 'project_detection_failed',
       executed: false,
     });
-    expect(result.message).toContain('not supported yet');
+    expect(result.message).toContain('not a supported Rust or Node source file');
     expect(guard.authorize).not.toHaveBeenCalled();
   });
 });

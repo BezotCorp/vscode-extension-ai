@@ -6,22 +6,52 @@ import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult }
 import { toolFailure, toolSuccess } from '../../tool_result';
 import { parseCargoOutput } from './cargo_message';
 import { type CargoContext, type CargoMetadataResult, resolveCargoContext } from './cargo_metadata';
+import { isNodeSourcePath, type NodeContext, nodeTestScript, resolveNodeContext } from './node_project';
 import { runCargoTest } from './run_cargo_test';
+import { runNodeTest } from './run_node_script';
 import type { CodeTestResult, FailedCodeTest } from './test_code_types';
 
-type RequestedPath = {
+type RustRequestedPath = {
+  kind: 'rust';
   display: string;
   absolute: string;
   isDirectory: boolean;
   cargo: CargoContext;
 };
 
+type NodeRequestedPath = {
+  kind: 'node';
+  display: string;
+  absolute: string;
+  isDirectory: boolean;
+  node: NodeContext;
+};
+
+type RequestedPath = RustRequestedPath | NodeRequestedPath;
+
 type CargoMetadataFailure = Exclude<CargoMetadataResult, { status: 'success' }>;
 
-type CargoGroup = {
+type ResolutionFailure =
+  | CargoMetadataFailure
+  | {
+      status: 'failed';
+      message: string;
+    };
+
+type RustGroup = {
+  kind: 'rust';
   cargo: CargoContext;
-  paths: RequestedPath[];
+  paths: RustRequestedPath[];
 };
+
+type NodeGroup = {
+  kind: 'node';
+  node: NodeContext;
+  script: string;
+  paths: NodeRequestedPath[];
+};
+
+type CodeGroup = RustGroup | NodeGroup;
 
 export class TestCodeTool implements Tool {
   readonly id = 'test_code';
@@ -36,7 +66,7 @@ export class TestCodeTool implements Tool {
   readonly readOnlyCompatible = false;
 
   readonly description =
-    'Runs the tests relevant to requested code in its real project context. Pass exactly the files or directories whose behavior you want tested. The backend chooses the smallest reliable test scope supported by the project. For Rust, source files cannot be mapped reliably to individual tests, so the containing Cargo package is tested and the actual execution scope is reported explicitly. Currently supports Rust projects.';
+    'Runs tests relevant to requested code in its real project context. The backend detects Rust and Node projects, including npm and pnpm packages, and executes the smallest reliable declared test scope. Rust and generic Node scripts cannot reliably map source files to individual tests, so the containing package scope is reported explicitly.';
 
   readonly parameters = {
     type: 'object' as const,
@@ -79,24 +109,40 @@ export class TestCodeTool implements Tool {
       requested.push(resolved);
     }
 
-    const groups = groupByPackage(requested);
+    const grouped = groupRequestedPaths(requested);
+
+    if ('status' in grouped) {
+      return toolFailure('error', this.id, grouped.resource, {
+        reason: 'project_detection_failed',
+        message: grouped.message,
+        executed: false,
+        retryable: true,
+      });
+    }
+
+    const groups = grouped.groups;
 
     for (const group of groups.values()) {
+      const projectName = group.kind === 'rust' ? group.cargo.package.name : group.node.package.name;
+      const boundaryRoot = group.kind === 'rust' ? group.cargo.workspaceRoot : group.node.workspaceRoot;
+
       await this.accessGuard.authorize(
         {
           tool: this,
-          action: `test code in ${group.cargo.package.name}`,
-          actionLabel: `Test code in ${group.cargo.package.name}`,
+          action: `test code in ${projectName}`,
+          actionLabel: `Test code in ${projectName}`,
           resources: group.paths.map((requestedPath) => ({
             path: requestedPath.absolute,
             isDirectory: requestedPath.isDirectory,
             boundary: {
               kind: 'currentWindow' as const,
-              root: group.cargo.workspaceRoot,
+              root: boundaryRoot,
             },
           })),
           detail:
-            'Project tests execute code controlled by the project and may also run Rust build scripts, procedural macros and compiler wrappers.',
+            group.kind === 'rust'
+              ? 'Project tests execute code controlled by the project and may also run Rust build scripts, procedural macros and compiler wrappers.'
+              : `Project tests execute the package-declared "${group.script}" script through ${group.node.packageManager}.`,
         },
         context?.signal,
       );
@@ -105,81 +151,94 @@ export class TestCodeTool implements Tool {
     const results: CodeTestResult[] = [];
 
     for (const group of groups.values()) {
-      const run = await runCargoTest(
-        group.cargo.package.manifestPath,
-        group.cargo.package.name,
-        group.cargo.workspaceRoot,
-        context?.signal,
-      );
+      if (group.kind === 'rust') {
+        const run = await runCargoTest(
+          group.cargo.package.manifestPath,
+          group.cargo.package.name,
+          group.cargo.workspaceRoot,
+          context?.signal,
+        );
 
-      if (!run.started) {
-        if (run.aborted) {
-          return toolFailure('cancelled', this.id, group.cargo.package.root, {
-            reason: 'cancelled_by_user',
-            message: 'The code test was cancelled before project tests started.',
-            executed: false,
-            retryable: true,
-          });
+        const failure = testProcessFailure(this.id, group.cargo.package.root, 'Rust test backend', 'cargo', run);
+
+        if (failure) {
+          return failure;
         }
 
-        return toolFailure('error', this.id, group.cargo.package.root, {
-          reason: run.spawnError?.code === 'ENOENT' ? 'validator_not_found' : 'spawn_failed',
-          message:
-            run.spawnError?.code === 'ENOENT'
-              ? 'The Rust test backend is unavailable because cargo is not installed or not on PATH.'
-              : `The Rust test backend could not start: ${run.spawnError?.message ?? 'unknown error'}`,
-          executed: false,
-          retryable: false,
-        });
-      }
+        const parsed = parseCargoOutput(
+          run.stdout,
+          group.cargo.localPackages,
+          group.cargo.package.root,
+          group.cargo.workspaceRoot,
+        );
+        const failedTests = parseFailedTests(`${run.stdout}\n${run.stderr}`);
+        const diagnostics = parsed.diagnostics.filter((diagnostic) => isError(diagnostic.severity));
+        const requestedPaths = group.paths.map((requestedPath) => requestedPath.display);
+        const executionScope = displayExecutionScope(group.cargo.package.root, group.cargo.workspaceRoot);
 
-      if (run.aborted || run.timedOut || run.terminatedBySignal) {
-        return toolFailure(run.aborted ? 'cancelled' : 'interrupted', this.id, group.cargo.package.root, {
-          reason: run.aborted ? 'cancelled_by_user' : run.timedOut ? 'timeout' : 'terminated_by_signal',
-          message: run.aborted
-            ? 'The code test was cancelled.'
-            : run.timedOut
-              ? 'The code test timed out before the test result could be established.'
-              : `The code test was terminated by ${run.terminatedBySignal}.`,
-          executed: true,
-          retryable: !run.aborted,
-        });
-      }
-
-      const parsed = parseCargoOutput(
-        run.stdout,
-        group.cargo.localPackages,
-        group.cargo.package.root,
-        group.cargo.workspaceRoot,
-      );
-      const failedTests = parseFailedTests(`${run.stdout}\n${run.stderr}`);
-      const diagnostics = parsed.diagnostics.filter((diagnostic) => isError(diagnostic.severity));
-      const requestedPaths = group.paths.map((requestedPath) => requestedPath.display);
-      const executionScope = displayExecutionScope(group.cargo.package.root, group.cargo.workspaceRoot);
-
-      if (run.exitCode === 0) {
-        results.push({
-          requestedPaths,
-          executionScope,
-          status: 'passed',
-          failedTests: [],
-          diagnostics: [],
-          message:
-            requestedPaths.length === 1
-              ? `The containing Cargo package passed its tests. Rust does not provide a reliable source-file-to-test mapping, so package "${group.cargo.package.name}" was tested.`
-              : `The containing Cargo package passed its tests for all requested paths. Package "${group.cargo.package.name}" was the smallest reliable Rust test scope.`,
-        });
+        if (run.exitCode === 0) {
+          results.push({
+            requestedPaths,
+            executionScope,
+            status: 'passed',
+            failedTests: [],
+            diagnostics: [],
+            message:
+              requestedPaths.length === 1
+                ? `The containing Cargo package passed its tests. Rust does not provide a reliable source-file-to-test mapping, so package "${group.cargo.package.name}" was tested.`
+                : `The containing Cargo package passed its tests for all requested paths. Package "${group.cargo.package.name}" was the smallest reliable Rust test scope.`,
+          });
+        } else {
+          results.push({
+            requestedPaths,
+            executionScope,
+            status: 'failed',
+            failedTests,
+            diagnostics,
+            message: failureMessage(group.cargo.package.name, failedTests, diagnostics),
+          });
+        }
 
         continue;
       }
 
+      const run = await runNodeTest(group.node, group.script, context?.signal);
+      const failure = testProcessFailure(
+        this.id,
+        group.node.package.root,
+        'Node test backend',
+        group.node.packageManager,
+        run,
+      );
+
+      if (failure) {
+        return failure;
+      }
+
+      const requestedPaths = group.paths.map((requestedPath) => requestedPath.display);
+      const executionScope = displayExecutionScope(group.node.package.root, group.node.workspaceRoot);
+
+      const nodeFailureOutput =
+        run.exitCode === 0 ? undefined : boundedNodeFailureOutput(`${run.stdout}\n${run.stderr}`);
+
       results.push({
         requestedPaths,
         executionScope,
-        status: 'failed',
-        failedTests,
-        diagnostics,
-        message: failureMessage(group.cargo.package.name, failedTests, diagnostics),
+        status: run.exitCode === 0 ? 'passed' : 'failed',
+        failedTests:
+          nodeFailureOutput === undefined
+            ? []
+            : [
+                {
+                  name: `${group.script} script`,
+                  output: nodeFailureOutput,
+                },
+              ],
+        diagnostics: [],
+        message:
+          run.exitCode === 0
+            ? `Node package "${group.node.package.name}" passed its declared "${group.script}" test script. Package scope was used because generic Node scripts do not provide a reliable source-file-to-test mapping.`
+            : `Node package "${group.node.package.name}" failed its declared "${group.script}" test script. The failure belongs to the package test scope and is not falsely attributed to an individual requested source file.`,
       });
     }
 
@@ -201,7 +260,7 @@ export class TestCodeTool implements Tool {
   private async resolveRequestedPath(
     inputPath: string,
     signal?: AbortSignal,
-  ): Promise<RequestedPath | CargoMetadataFailure> {
+  ): Promise<RequestedPath | ResolutionFailure> {
     let resolved: Awaited<ReturnType<typeof resolvePath>>;
 
     try {
@@ -241,33 +300,68 @@ export class TestCodeTool implements Tool {
       };
     }
 
-    if (isFile && path.extname(resolved.uri.fsPath).toLowerCase() !== '.rs') {
+    const absolute = path.normalize(resolved.uri.fsPath);
+    const display = resourcePath(resolved.uri);
+
+    if (isFile && path.extname(absolute).toLowerCase() === '.rs') {
+      const cargo = await resolveCargoContext(path.dirname(absolute), signal);
+
+      if (cargo.status !== 'success') {
+        return cargo;
+      }
+
       return {
-        status: 'failed',
-        message: `"${inputPath}" is not supported yet. test_code currently supports Rust source files and Rust project directories.`,
+        kind: 'rust',
+        display,
+        absolute,
+        isDirectory,
+        cargo: cargo.context,
       };
     }
 
-    const metadataCwd = isDirectory ? resolved.uri.fsPath : path.dirname(resolved.uri.fsPath);
-    const cargo = await resolveCargoContext(metadataCwd, signal);
-
-    if (cargo.status !== 'success') {
-      return cargo;
-    }
-
-    if (!containsPath(cargo.context.package.root, resolved.uri.fsPath)) {
+    if (isFile && !isNodeSourcePath(absolute)) {
       return {
         status: 'failed',
-        message: `Cargo found package "${cargo.context.package.name}", but it does not contain "${inputPath}".`,
+        message: `"${inputPath}" is not a supported Rust or Node source file.`,
       };
     }
 
-    return {
-      display: resourcePath(resolved.uri),
-      absolute: path.normalize(resolved.uri.fsPath),
-      isDirectory,
-      cargo: cargo.context,
-    };
+    const workspaceRoot = resolved.currentWindowRoot?.fsPath;
+
+    if (!workspaceRoot) {
+      return {
+        status: 'failed',
+        message: `"${inputPath}" is outside the current workspace, so its Node project boundary cannot be established safely.`,
+      };
+    }
+
+    const node = await resolveNodeContext(absolute, workspaceRoot);
+
+    if (node.status === 'success') {
+      return {
+        kind: 'node',
+        display,
+        absolute,
+        isDirectory,
+        node: node.context,
+      };
+    }
+
+    if (isDirectory) {
+      const cargo = await resolveCargoContext(absolute, signal);
+
+      if (cargo.status === 'success') {
+        return {
+          kind: 'rust',
+          display,
+          absolute,
+          isDirectory,
+          cargo: cargo.context,
+        };
+      }
+    }
+
+    return node;
   }
 }
 
@@ -316,27 +410,117 @@ function readPaths(input: unknown): string[] | undefined {
   return [...new Set(value.map((entry) => entry.trim()))];
 }
 
-function groupByPackage(requested: RequestedPath[]): Map<string, CargoGroup> {
-  const groups = new Map<string, CargoGroup>();
+function groupRequestedPaths(
+  requested: RequestedPath[],
+): { groups: Map<string, CodeGroup> } | { status: 'failed'; resource: string; message: string } {
+  const groups = new Map<string, CodeGroup>();
 
   for (const requestedPath of requested) {
-    const key = requestedPath.cargo.package.id;
+    if (requestedPath.kind === 'rust') {
+      const key = `rust:${requestedPath.cargo.package.id}`;
+      const existing = groups.get(key);
+
+      if (existing?.kind === 'rust') {
+        existing.paths.push(requestedPath);
+      } else {
+        groups.set(key, {
+          kind: 'rust',
+          cargo: requestedPath.cargo,
+          paths: [requestedPath],
+        });
+      }
+
+      continue;
+    }
+
+    const script = nodeTestScript(requestedPath.node);
+
+    if (!script) {
+      return {
+        status: 'failed',
+        resource: requestedPath.display,
+        message: `Node package "${requestedPath.node.package.name}" does not declare a "test" script, so test_code has no project-declared test capability to execute.`,
+      };
+    }
+
+    const key = `node:${requestedPath.node.package.root}:${script}`;
     const existing = groups.get(key);
 
-    if (existing) {
+    if (existing?.kind === 'node') {
       existing.paths.push(requestedPath);
     } else {
       groups.set(key, {
-        cargo: requestedPath.cargo,
+        kind: 'node',
+        node: requestedPath.node,
+        script,
         paths: [requestedPath],
       });
     }
   }
 
-  return groups;
+  return { groups };
+}
+
+function testProcessFailure(
+  operation: string,
+  resource: string,
+  backend: string,
+  executable: string,
+  run: Awaited<ReturnType<typeof runCargoTest>>,
+): ToolExecutionResult | undefined {
+  if (!run.started) {
+    if (run.aborted) {
+      return toolFailure('cancelled', operation, resource, {
+        reason: 'cancelled_by_user',
+        message: 'The code test was cancelled before project tests started.',
+        executed: false,
+        retryable: true,
+      });
+    }
+
+    return toolFailure('error', operation, resource, {
+      reason: run.spawnError?.code === 'ENOENT' ? 'validator_not_found' : 'spawn_failed',
+      message:
+        run.spawnError?.code === 'ENOENT'
+          ? `${backend} is unavailable because ${executable} is not installed or not on PATH.`
+          : `${backend} could not start: ${run.spawnError?.message ?? 'unknown error'}`,
+      executed: false,
+      retryable: false,
+    });
+  }
+
+  if (run.aborted || run.timedOut || run.terminatedBySignal) {
+    return toolFailure(run.aborted ? 'cancelled' : 'interrupted', operation, resource, {
+      reason: run.aborted ? 'cancelled_by_user' : run.timedOut ? 'timeout' : 'terminated_by_signal',
+      message: run.aborted
+        ? 'The code test was cancelled.'
+        : run.timedOut
+          ? 'The code test timed out before the test result could be established.'
+          : `The code test was terminated by ${run.terminatedBySignal}.`,
+      executed: true,
+      retryable: !run.aborted,
+    });
+  }
+
+  return undefined;
 }
 
 const MAX_FAILED_TEST_OUTPUT_CHARS = 4_000;
+const MAX_NODE_TEST_FAILURE_OUTPUT_CHARS = 4_000;
+
+function boundedNodeFailureOutput(output: string): string | undefined {
+  const normalized = output.trim();
+
+  if (!normalized) {
+    return undefined;
+  }
+
+  if (normalized.length <= MAX_NODE_TEST_FAILURE_OUTPUT_CHARS) {
+    return normalized;
+  }
+
+  return `${normalized.slice(0, MAX_NODE_TEST_FAILURE_OUTPUT_CHARS)}\n[Node test failure output truncated]`;
+}
 
 function parseFailedTests(output: string): FailedCodeTest[] {
   const failedNames = new Set<string>();
