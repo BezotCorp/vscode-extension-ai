@@ -26,10 +26,10 @@ repo_dir=$(dirname -- "$hooks_dir")
 [ -x "$hooks_dir/pre-push" ] ||
     fail "Hook pre-push non exécutable."
 
-git_root=$(git -C "$repo_dir" rev-parse --show-toplevel 2>/dev/null) ||
+hooks_relative=$(git -C "$repo_dir" rev-parse --show-prefix 2>/dev/null) ||
     fail "Aucun dépôt Git trouvé."
 
-[ "$git_root" = "$repo_dir" ] ||
+[ -z "$hooks_relative" ] ||
     fail "Le répertoire .githooks n'est pas à la racine du dépôt."
 
 current=$(git -C "$repo_dir" config --local --get core.hooksPath || :)
