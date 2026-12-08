@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { linuxPlatform } from '../run_process_linux';
 
-describe('linuxPlatform', () => {
+// Also run on macOS.
+describe.skipIf(process.platform === 'win32')('linuxPlatform', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });

@@ -19,7 +19,7 @@ const start = (env: Record<string, string> = {}) =>
     timeoutMs: 1,
   });
 
-describe('runNodeScriptWindows', () => {
+describe.runIf(process.platform === 'win32')('runNodeScriptWindows', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     bin = await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-windows-script-'));

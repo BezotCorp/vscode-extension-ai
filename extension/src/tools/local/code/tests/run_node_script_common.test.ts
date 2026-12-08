@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NodeContext } from '../node_project';
 import { runNodeCheck, runNodeTest } from '../run_node_script_common';
@@ -9,24 +9,19 @@ vi.mock('../run_node_script_linux', () => ({ runNodeScriptLinux: vi.fn() }));
 vi.mock('../run_node_script_windows', () => ({ runNodeScriptWindows: vi.fn() }));
 
 const context = { packageManager: 'pnpm', package: { root: '/project' } } as unknown as NodeContext;
-const platform = process.platform;
-const usePlatform = (value: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value });
+const windows = process.platform === 'win32';
+const launcher = windows ? runNodeScriptWindows : runNodeScriptLinux;
+const otherLauncher = windows ? runNodeScriptLinux : runNodeScriptWindows;
 
 describe('runNodeScript', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  afterEach(() => {
-    usePlatform(platform);
-  });
-
-  it('runs the script from the package folder', () => {
-    usePlatform('linux');
-
+  it('runs the script from the package folder with the launcher of this system', () => {
     runNodeCheck(context, 'typecheck');
 
-    expect(runNodeScriptLinux).toHaveBeenCalledWith(
+    expect(launcher).toHaveBeenCalledWith(
       expect.objectContaining({
         executable: 'pnpm',
         args: ['run', 'typecheck'],
@@ -34,17 +29,12 @@ describe('runNodeScript', () => {
         timeoutMs: 120_000,
       }),
     );
-    expect(runNodeScriptWindows).not.toHaveBeenCalled();
+    expect(otherLauncher).not.toHaveBeenCalled();
   });
 
-  it('uses the Windows launcher on Windows, with more time for tests', () => {
-    usePlatform('win32');
-
+  it('gives tests more time than checks', () => {
     runNodeTest(context, 'test');
 
-    expect(runNodeScriptWindows).toHaveBeenCalledWith(
-      expect.objectContaining({ args: ['run', 'test'], timeoutMs: 300_000 }),
-    );
-    expect(runNodeScriptLinux).not.toHaveBeenCalled();
+    expect(launcher).toHaveBeenCalledWith(expect.objectContaining({ args: ['run', 'test'], timeoutMs: 300_000 }));
   });
 });

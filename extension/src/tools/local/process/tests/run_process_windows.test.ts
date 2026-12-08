@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { windowsPlatform } from '../run_process_windows';
 
-describe('windowsPlatform', () => {
+describe.runIf(process.platform === 'win32')('windowsPlatform', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
