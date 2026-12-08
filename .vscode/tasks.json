@@ -22,7 +22,7 @@
       "label": "BezotCorp AI: Compile",
       "type": "shell",
       "command": "pnpm",
-      "args": ["compile"],
+      "args": ["--dir", "extension", "compile"],
       "options": {
         "cwd": "${workspaceFolder}"
       },

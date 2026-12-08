@@ -1,0 +1,99 @@
+import { spawn } from 'node:child_process';
+import { KILL_GRACE_MS } from '../../../process_limits';
+import { BoundedText } from './bounded_text';
+import type { ProcessRunOptions } from './process_run_options';
+import type { ProcessRunResult } from './process_run_result';
+import { linuxPlatform } from './run_process_linux';
+import { windowsPlatform } from './run_process_windows';
+
+export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult> {
+  const platform = process.platform === 'win32' ? windowsPlatform : linuxPlatform;
+
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    const stdout = new BoundedText();
+    const stderr = new BoundedText();
+    const finish = (partial: Partial<ProcessRunResult>) =>
+      resolve({
+        started: true,
+        exitCode: null,
+        terminatedBySignal: null,
+        timedOut: false,
+        aborted: false,
+        stdout: stdout.toString(),
+        stderr: stderr.toString(),
+        truncated: stdout.truncated || stderr.truncated,
+        durationMs: Date.now() - startedAt,
+        ...partial,
+      });
+
+    if (options.signal?.aborted) {
+      finish({ started: false, aborted: true });
+      return;
+    }
+
+    const child = spawn(options.executable, options.args, {
+      cwd: options.cwd,
+      shell: false,
+      env: options.env,
+      detached: platform.detached,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let spawned = false;
+    let timedOut = false;
+    let aborted = false;
+    let killTimer: NodeJS.Timeout | undefined;
+
+    const terminate = (killSignal: NodeJS.Signals) => {
+      try {
+        platform.terminate(child, killSignal);
+      } catch {
+        // The process is already gone.
+      }
+    };
+    const stop = () => {
+      terminate('SIGTERM');
+      killTimer = setTimeout(() => terminate('SIGKILL'), KILL_GRACE_MS);
+    };
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      stop();
+    }, options.timeoutMs);
+    const onAbort = () => {
+      aborted = true;
+      stop();
+    };
+    const cleanup = () => {
+      clearTimeout(timeoutTimer);
+      clearTimeout(killTimer);
+      options.signal?.removeEventListener('abort', onAbort);
+    };
+
+    options.signal?.addEventListener('abort', onAbort, { once: true });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => stdout.append(chunk));
+    child.stderr.on('data', (chunk: string) => stderr.append(chunk));
+    child.on('spawn', () => {
+      spawned = true;
+    });
+
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      if (spawned) {
+        return;
+      }
+
+      cleanup();
+      finish({
+        started: false,
+        spawnError: { code: error.code, message: error.message },
+      });
+    });
+
+    child.on('close', (exitCode, terminatedBySignal) => {
+      cleanup();
+      finish({ exitCode, terminatedBySignal, timedOut, aborted });
+    });
+  });
+}

@@ -13,7 +13,7 @@ jobs:
     outputs:
       matrix: ${{ steps.config.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Load targets
         id: config
         shell: bash
@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Prepare and verify
         uses: ./.github/actions/verify
       - name: Package extension
@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           if [[ '${{ matrix.target }}' == 'universal' ]]; then
-            pnpm run package
+            pnpm --dir extension run package
           else
-            pnpm run package --target '${{ matrix.target }}'
+            pnpm --dir extension run package --target '${{ matrix.target }}'
           fi

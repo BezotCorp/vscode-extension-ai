@@ -4,25 +4,17 @@ description: Run project conformity, generation, compilation and tests
 runs:
   using: composite
   steps:
-    - name: Setup pnpm
-      uses: pnpm/action-setup@v4
+    - name: Setup pnpm and Node
+      uses: pnpm/setup@v3
       with:
-        version: 12.21.0
-
-    - name: Setup Node
-      uses: actions/setup-node@v4
-      with:
-        node-version: 26.13.0
-        cache: pnpm
-        cache-dependency-path: pnpm-lock.yaml
-
-    - name: Install dependencies
-      shell: bash
-      run: pnpm install --frozen-lockfile
+        version: 12.26.0
+        runtime: node@26.14.0
+        cache: true
+        require-lockfile: true
 
     - name: Install Standardizer
       shell: bash
-      run: cargo install --locked --version 1.0.0 standardizer
+      run: cargo install --locked --version 1.2.0 standardizer
 
     - name: Check project conformity
       shell: bash
@@ -41,8 +33,8 @@ runs:
 
     - name: Compile TypeScript
       shell: bash
-      run: pnpm compile
+      run: pnpm --dir extension compile
 
     - name: Run TypeScript tests
       shell: bash
-      run: pnpm test
+      run: pnpm --dir extension test
