@@ -3,8 +3,12 @@ import { KILL_GRACE_MS } from '../../../process_limits';
 import { BoundedText } from './bounded_text';
 import type { ProcessRunOptions } from './process_run_options';
 import type { ProcessRunResult } from './process_run_result';
+import { linuxPlatform } from './run_process_linux';
+import { windowsPlatform } from './run_process_windows';
 
 export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult> {
+  const platform = process.platform === 'win32' ? windowsPlatform : linuxPlatform;
+
   return new Promise((resolve) => {
     const startedAt = Date.now();
     const stdout = new BoundedText();
@@ -32,8 +36,7 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
       cwd: options.cwd,
       shell: false,
       env: options.env,
-      // Own process group on POSIX so cancellation also stops child processes.
-      detached: process.platform !== 'win32',
+      detached: platform.detached,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -44,11 +47,7 @@ export function runProcess(options: ProcessRunOptions): Promise<ProcessRunResult
 
     const terminate = (killSignal: NodeJS.Signals) => {
       try {
-        if (process.platform !== 'win32' && child.pid) {
-          process.kill(-child.pid, killSignal);
-        } else {
-          child.kill(killSignal);
-        }
+        platform.terminate(child, killSignal);
       } catch {
         // The process is already gone.
       }

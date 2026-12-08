@@ -10,6 +10,7 @@ import type { ToolAccessGuard } from '../../../tool_access_guard';
 import type { ToolExecutionResult } from '../../../tool_execution_result';
 import { CheckCodeTool } from '../check_code_tool';
 import { TestCodeTool } from '../test_code_tool';
+import { createFakeManager } from './support/fake_manager_common';
 
 const guard = {
   authorize: vi.fn(async (..._args: unknown[]) => undefined),
@@ -25,39 +26,6 @@ const write = async (target: string, content: string) => {
 };
 
 const details = (result: ToolExecutionResult) => (result.details?.results ?? []) as Array<Record<string, unknown>>;
-
-async function createFakeManager(name: 'npm' | 'pnpm') {
-  const bin = path.join(base, 'bin');
-  await fs.mkdir(bin, { recursive: true });
-
-  const executable = path.join(bin, name);
-
-  await write(
-    executable,
-    `#!/bin/sh
-case "$*" in
-  *"run check"*|*"run typecheck"*|*"run type-check"*|*"run compile"*)
-    if [ -f "$PWD/check-fails" ]; then
-      printf '%s\n' 'src/index.ts(1,7): error TS2322: Type string is not assignable to type number.'
-      exit 2
-    fi
-    exit 0
-    ;;
-  *"run test"*)
-    if [ -f "$PWD/test-fails" ]; then
-      printf '%s\n' 'tests failed'
-      exit 1
-    fi
-    exit 0
-    ;;
-esac
-exit 9
-`,
-  );
-
-  await fs.chmod(executable, 0o755);
-  return bin;
-}
 
 describe('Node semantic code tools', () => {
   const originalPath = process.env.PATH;
@@ -75,7 +43,7 @@ describe('Node semantic code tools', () => {
   it('uses pnpm workspace ownership for a package without packageManager', async () => {
     const workspace = path.join(base, 'workspace');
     const app = path.join(workspace, 'app');
-    const bin = await createFakeManager('pnpm');
+    const bin = await createFakeManager(base, 'pnpm');
 
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
 
@@ -116,7 +84,7 @@ describe('Node semantic code tools', () => {
 
   it('uses npm when package-lock.json owns the package', async () => {
     const app = path.join(base, 'app');
-    const bin = await createFakeManager('npm');
+    const bin = await createFakeManager(base, 'npm');
 
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
 
@@ -150,7 +118,7 @@ describe('Node semantic code tools', () => {
 
   it('attributes TypeScript diagnostics to the requested Node file', async () => {
     const app = path.join(base, 'app');
-    const bin = await createFakeManager('npm');
+    const bin = await createFakeManager(base, 'npm');
 
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
 
@@ -186,7 +154,7 @@ describe('Node semantic code tools', () => {
 
   it('does not claim a clean Node file is valid when package validation fails elsewhere', async () => {
     const app = path.join(base, 'app');
-    const bin = await createFakeManager('npm');
+    const bin = await createFakeManager(base, 'npm');
 
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
 
@@ -217,7 +185,7 @@ describe('Node semantic code tools', () => {
 
   it('reports a failing Node package test without attributing it to a source file', async () => {
     const app = path.join(base, 'app');
-    const bin = await createFakeManager('npm');
+    const bin = await createFakeManager(base, 'npm');
 
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
 
@@ -283,7 +251,7 @@ describe('Node semantic code tools', () => {
   it('does not inherit package-manager signals from outside the current workspace', async () => {
     const outer = path.join(base, 'outer');
     const app = path.join(outer, 'app');
-    const bin = await createFakeManager('pnpm');
+    const bin = await createFakeManager(base, 'pnpm');
 
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
 
@@ -315,7 +283,7 @@ describe('Node semantic code tools', () => {
   it('prefers a package-manager signal inside the current workspace over outer signals', async () => {
     const outer = path.join(base, 'outer');
     const app = path.join(outer, 'app');
-    const bin = await createFakeManager('npm');
+    const bin = await createFakeManager(base, 'npm');
 
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
 
@@ -344,7 +312,7 @@ describe('Node semantic code tools', () => {
     const workspace = path.join(base, 'workspace');
     const rust = path.join(workspace, 'rust');
     const node = path.join(workspace, 'node');
-    const bin = await createFakeManager('npm');
+    const bin = await createFakeManager(base, 'npm');
 
     process.env.PATH = `${bin}${path.delimiter}${originalPath ?? ''}`;
 

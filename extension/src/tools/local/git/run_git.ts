@@ -1,5 +1,5 @@
 import { baseEnvironment } from '../../base_environment';
-import { runProcess } from '../process/run_process';
+import { runProcess } from '../process/run_process_common';
 import type { GitRunOptions } from './git_run_options';
 import type { GitRunResult } from './git_run_result';
 import { SAFETY_OPTIONS } from './git_safety_options';

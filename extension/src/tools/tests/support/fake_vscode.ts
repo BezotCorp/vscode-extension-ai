@@ -12,12 +12,15 @@ export class FakeUri {
     readonly fragment = '',
   ) {}
 
+  // Like VS Code: `path` always uses "/" and starts with one, `fsPath` is written the way the system writes paths.
   get fsPath(): string {
-    return this.path;
+    return /^\/[a-zA-Z]:/.test(this.path) ? path.win32.normalize(this.path.slice(1)) : this.path;
   }
 
   static file(target: string): FakeUri {
-    return new FakeUri('file', '', target.replace(/\\/g, '/'));
+    const slashed = target.replace(/\\/g, '/');
+
+    return new FakeUri('file', '', slashed.startsWith('/') ? slashed : `/${slashed}`);
   }
 
   static parse(value: string): FakeUri {

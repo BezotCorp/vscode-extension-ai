@@ -6,9 +6,10 @@ import { resolvePath, resourcePath } from '../../../workspace';
 import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { baseEnvironment } from '../../base_environment';
 import { toolFailure, toolSuccess } from '../../tool_result';
-import { runProcess } from '../process/run_process';
+import { runProcess } from '../process/run_process_common';
 import { type CargoContext, resolveCargoContext } from './cargo_metadata';
 import { isNodeSourcePath, type NodeContext, resolveNodeContext } from './node_project';
+import { runNodeScript } from './run_node_script_common';
 
 const FORMAT_TIMEOUT_MS = 120_000;
 const NODE_FORMAT_SCRIPT_NAMES = ['format', 'fmt'] as const;
@@ -475,19 +476,7 @@ function runRustFormatter(context: CargoContext, signal?: AbortSignal) {
 }
 
 function runNodeFormatter(context: NodeContext, script: string, signal?: AbortSignal) {
-  const args =
-    context.packageManager === 'pnpm'
-      ? ['--dir', context.package.root, 'run', script]
-      : ['--prefix', context.package.root, 'run', script];
-
-  return runProcess({
-    executable: context.packageManager,
-    args,
-    cwd: context.package.root,
-    timeoutMs: FORMAT_TIMEOUT_MS,
-    signal,
-    env: baseEnvironment(['COREPACK_HOME', 'NPM_CONFIG_CACHE', 'PNPM_HOME', 'XDG_CACHE_HOME']),
-  });
+  return runNodeScript(context, script, FORMAT_TIMEOUT_MS, signal);
 }
 
 function processFailure(

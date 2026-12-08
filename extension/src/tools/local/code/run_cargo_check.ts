@@ -1,5 +1,5 @@
 import { baseEnvironment } from '../../base_environment';
-import { runProcess } from '../process/run_process';
+import { runProcess } from '../process/run_process_common';
 
 const CARGO_CHECK_TIMEOUT_MS = 120_000;
 

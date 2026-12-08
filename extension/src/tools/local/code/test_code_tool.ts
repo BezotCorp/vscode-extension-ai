@@ -8,7 +8,7 @@ import { parseCargoOutput } from './cargo_message';
 import { type CargoContext, type CargoMetadataResult, resolveCargoContext } from './cargo_metadata';
 import { isNodeSourcePath, type NodeContext, nodeTestScript, resolveNodeContext } from './node_project';
 import { runCargoTest } from './run_cargo_test';
-import { runNodeTest } from './run_node_script';
+import { runNodeTest } from './run_node_script_common';
 import type { CodeTestResult, FailedCodeTest } from './test_code_types';
 
 type RustRequestedPath = {

@@ -10,7 +10,7 @@ import type { CodeCheckResult, CodeDiagnostic } from './check_code_types';
 import { parseNodeDiagnostics } from './node_diagnostics';
 import { isNodeSourcePath, type NodeContext, nodeCheckScript, resolveNodeContext } from './node_project';
 import { runCargoCheck } from './run_cargo_check';
-import { runNodeCheck } from './run_node_script';
+import { runNodeCheck } from './run_node_script_common';
 
 type RustRequestedPath = {
   kind: 'rust';

@@ -5,7 +5,7 @@ import { getWorkspaceRoots } from '../../../workspace';
 import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { baseEnvironment } from '../../base_environment';
 import { toolFailure, toolSuccess } from '../../tool_result';
-import { runProcess } from '../process/run_process';
+import { runProcess } from '../process/run_process_common';
 
 const INSTALL_TIMEOUT_MS = 30_000;
 

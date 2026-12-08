@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import { baseEnvironment } from '../tools/base_environment';
-import { runProcess } from '../tools/local/process/run_process';
+import { runProcess } from '../tools/local/process/run_process_common';
 import type {
   RepositoryAutomationTrigger,
   RepositoryCapability,

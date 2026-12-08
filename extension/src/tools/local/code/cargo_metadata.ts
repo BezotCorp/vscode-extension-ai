@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 
 import { baseEnvironment } from '../../base_environment';
-import { runProcess } from '../process/run_process';
+import { runProcess } from '../process/run_process_common';
 
 const CARGO_METADATA_TIMEOUT_MS = 30_000;
 
