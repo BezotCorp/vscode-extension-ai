@@ -13,7 +13,7 @@ jobs:
     outputs:
       matrix: ${{ steps.config.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Load targets
         id: config
         shell: bash
@@ -27,7 +27,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Prepare and verify
         uses: ./.github/actions/verify
       - name: Package extension
