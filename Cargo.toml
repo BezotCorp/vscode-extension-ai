@@ -6,6 +6,6 @@ members = [
     "libraries/websocket",
     "security-hub",
     "tools/rust/internationalization",
-    "tools/rust/language-transpiler",
+    "tools/rust/language-transpiler", "tools/rust/release-manager",
     "tools/rust/release-preparer",
 ]
