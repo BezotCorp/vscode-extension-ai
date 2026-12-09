@@ -1,4 +1,11 @@
 [workspace]
 resolver = "3"
 
-members = ["security-hub","tools/rust/internationalization", "tools/rust/release-preparer"]
+members = [
+    "libraries/data-schema/security-hub",
+    "libraries/websocket",
+    "security-hub",
+    "tools/rust/internationalization",
+    "tools/rust/language-transpiler",
+    "tools/rust/release-preparer",
+]

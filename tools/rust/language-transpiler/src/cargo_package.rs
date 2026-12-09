@@ -1,0 +1,136 @@
+use std::{error::Error, path::Path, process::Command};
+
+use serde_json::Value;
+
+use crate::cargo_package_kind::CargoPackageKind;
+
+pub(crate) struct CargoPackage {
+    name: String,
+    kind: CargoPackageKind,
+    binaries: Vec<String>,
+}
+
+impl CargoPackage {
+    pub(crate) fn inspect(crate_root: &Path) -> Result<Self, Box<dyn Error>> {
+        let manifest = crate_root.join("Cargo.toml");
+
+        if !manifest.is_file() {
+            return Err(format!("Cargo.toml not found: {}", manifest.display()).into());
+        }
+
+        let output = Command::new("cargo")
+            .arg("metadata")
+            .arg("--format-version")
+            .arg("1")
+            .arg("--no-deps")
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .output()
+            .map_err(|error| {
+                format!(
+                    "cannot execute cargo metadata for {}: {error}",
+                    manifest.display()
+                )
+            })?;
+
+        if !output.status.success() {
+            return Err(format!(
+                "cargo metadata failed for {}:\n{}",
+                manifest.display(),
+                String::from_utf8_lossy(&output.stderr),
+            )
+            .into());
+        }
+
+        let metadata: Value = serde_json::from_slice(&output.stdout)?;
+
+        let expected_manifest = manifest.canonicalize()?;
+
+        let packages = metadata
+            .get("packages")
+            .and_then(Value::as_array)
+            .ok_or("cargo metadata returned no packages")?;
+
+        let package = packages
+            .iter()
+            .find(|package| {
+                package
+                    .get("manifest_path")
+                    .and_then(Value::as_str)
+                    .and_then(|path| Path::new(path).canonicalize().ok())
+                    .map(|path| path == expected_manifest)
+                    .unwrap_or(false)
+            })
+            .ok_or_else(|| {
+                format!(
+                    "cargo metadata did not return package {}",
+                    expected_manifest.display()
+                )
+            })?;
+
+        let name = package
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or("cargo package has no name")?
+            .to_owned();
+
+        let targets = package
+            .get("targets")
+            .and_then(Value::as_array)
+            .ok_or("cargo package has no targets")?;
+
+        let mut has_library = false;
+        let mut binaries = Vec::new();
+
+        for target in targets {
+            let kinds = target
+                .get("kind")
+                .and_then(Value::as_array)
+                .ok_or("cargo target has no kind")?;
+
+            for kind in kinds.iter().filter_map(Value::as_str) {
+                match kind {
+                    "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro" => {
+                        has_library = true;
+                    }
+
+                    "bin" => {
+                        let binary = target
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .ok_or("binary Cargo target has no name")?;
+
+                        if !binaries.iter().any(|name| name == binary) {
+                            binaries.push(binary.to_owned());
+                        }
+                    }
+
+                    _ => {}
+                }
+            }
+        }
+
+        binaries.sort();
+
+        let kind = CargoPackageKind::from_targets(has_library, !binaries.is_empty())
+            .ok_or_else(|| format!("Cargo package {name} has no library or binary target"))?;
+
+        Ok(Self {
+            name,
+            kind,
+            binaries,
+        })
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn kind(&self) -> CargoPackageKind {
+        self.kind
+    }
+
+    pub(crate) fn binaries(&self) -> &[String] {
+        &self.binaries
+    }
+}

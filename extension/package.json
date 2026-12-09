@@ -185,6 +185,7 @@
     ]
   },
   "scripts": {
+    "precompile": "pnpm --filter \"@generated/*\" run build",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "format": "biome format --write .",
@@ -194,6 +195,10 @@
     "release": "semantic-release",
     "test": "vitest run",
     "prepare": "cd .. && sh .githooks/install"
+  },
+  "dependencies": {
+    "@generated/security-hub-data-schema": "workspace:*",
+    "@generated/websocket": "workspace:*"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

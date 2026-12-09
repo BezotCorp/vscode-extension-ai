@@ -1,0 +1,32 @@
+{
+  "dependencies": {
+    "@types/node": "*"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  },
+  "exports": {
+    ".": {
+      "default": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "languageTranspiler": {
+    "cargoBinaries": [],
+    "cargoTargetKind": "library",
+    "runtime": "node",
+    "sourcePackage": "security-hub-data-schema"
+  },
+  "main": "./dist/index.js",
+  "name": "@generated/security-hub-data-schema",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p .",
+    "check": "tsc -p . --noEmit"
+  },
+  "types": "./dist/index.d.ts",
+  "version": "0.1.0"
+}

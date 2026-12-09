@@ -1,5 +1,6 @@
 packages:
   - "extension"
+  - "libraries/typescript/*"
 
 allowBuilds:
   "@vscode/vsce-sign": true
