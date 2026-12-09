@@ -241,6 +241,7 @@ impl Transpiler {
                 runtime,
                 configuration.output(),
                 configuration.publish(),
+                configuration.package_name(),
             )?,
         ));
 
@@ -268,7 +269,7 @@ impl Transpiler {
             content.push_str("\n\n");
         }
 
-        Ok(content)
+        Ok(format!("{}\n", content.trim_end()))
     }
 
     fn index_file(

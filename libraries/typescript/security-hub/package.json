@@ -21,7 +21,7 @@
     "sourcePackage": "security-hub-data-schema"
   },
   "main": "./dist/index.js",
-  "name": "@generated/security-hub-data-schema",
+  "name": "@bezotcorp/security-hub",
   "private": true,
   "scripts": {
     "build": "tsc -p .",

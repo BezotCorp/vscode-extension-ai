@@ -103,10 +103,10 @@ impl TypeScriptValidator {
         while let Some(directory) = current {
             let candidate = directory.join("node_modules").join(".bin").join(executable);
 
-            if candidate.is_file() {
-                if let Ok(absolute) = candidate.canonicalize() {
-                    return Some(absolute);
-                }
+            if candidate.is_file()
+                && let Ok(absolute) = candidate.canonicalize()
+            {
+                return Some(absolute);
             }
 
             current = directory.parent();

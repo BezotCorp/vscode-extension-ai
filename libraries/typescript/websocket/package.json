@@ -21,7 +21,7 @@
     "sourcePackage": "websocket"
   },
   "main": "./dist/index.js",
-  "name": "@generated/websocket",
+  "name": "@bezotcorp/websocket",
   "private": true,
   "scripts": {
     "build": "tsc -p .",

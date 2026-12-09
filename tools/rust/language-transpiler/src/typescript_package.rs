@@ -12,8 +12,11 @@ impl TypeScriptPackage {
         runtime: TypeScriptRuntime,
         output: &Path,
         publish: bool,
+        package_name: Option<&str>,
     ) -> Result<String, Box<dyn Error>> {
-        let generated_name = format!("@generated/{}", package.name(),);
+        let generated_name = package_name
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("@generated/{}", package.name()));
 
         let mut root = Map::new();
 

@@ -12,6 +12,8 @@ pub(crate) struct CrateConfiguration {
     runtime: Option<TypeScriptRuntime>,
     #[serde(default)]
     publish: bool,
+    #[serde(default, rename = "package")]
+    package_name: Option<String>,
 }
 
 impl CrateConfiguration {
@@ -35,6 +37,10 @@ impl CrateConfiguration {
 
     pub(crate) fn publish(&self) -> bool {
         self.publish
+    }
+
+    pub(crate) fn package_name(&self) -> Option<&str> {
+        self.package_name.as_deref()
     }
 
     /*

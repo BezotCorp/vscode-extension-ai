@@ -31,7 +31,11 @@ runs:
       shell: bash
       run: cargo test --workspace
 
-    - name: Compile TypeScript
+    - name: Check TypeScript libraries
+      shell: bash
+      run: pnpm run check:typescript-libraries
+
+    - name: Compile extension
       shell: bash
       run: pnpm --dir extension compile
 
