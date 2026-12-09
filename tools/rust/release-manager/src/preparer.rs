@@ -21,7 +21,7 @@ impl ReleasePreparer {
         let mut prepared = 0usize;
 
         for history in self.plan.histories() {
-            if history.bump == VersionBump::None {
+            if history.bump() == VersionBump::None {
                 continue;
             }
 
@@ -35,12 +35,14 @@ impl ReleasePreparer {
     }
 
     fn prepare_unit(&self, history: &ReleaseUnitHistory) -> Result<()> {
-        let next = history.bump.next_version(&history.unit.current_version);
+        let next = history
+            .bump()
+            .next_version(history.unit().current_version());
 
         manifest::update_version(
-            &history.unit.manifest,
-            history.unit.kind,
-            &history.unit.current_version,
+            history.unit().manifest(),
+            history.unit().kind(),
+            history.unit().current_version(),
             &next,
         )?;
 
@@ -48,14 +50,16 @@ impl ReleasePreparer {
 
         println!(
             "{}: {} -> {}",
-            history.unit.name, history.unit.current_version, next,
+            history.unit().name(),
+            history.unit().current_version(),
+            next,
         );
 
         Ok(())
     }
 
     fn update_changelog(&self, history: &ReleaseUnitHistory, version: &Version) -> Result<()> {
-        let path = history.unit.root.join("CHANGELOG.md");
+        let path = history.unit().root().join("CHANGELOG.md");
 
         let entry = changelog_entry(history, version);
 
@@ -85,9 +89,9 @@ fn changelog_entry(history: &ReleaseUnitHistory, version: &Version) -> String {
         VersionBump::None,
     ] {
         let changes: Vec<_> = history
-            .changes
+            .changes()
             .iter()
-            .filter(|change| change.bump == bump)
+            .filter(|change| change.bump() == bump)
             .collect();
 
         if changes.is_empty() {
@@ -100,9 +104,9 @@ fn changelog_entry(history: &ReleaseUnitHistory, version: &Version) -> String {
 
         for change in changes {
             output.push_str("- ");
-            output.push_str(&change.subject);
+            output.push_str(change.subject());
             output.push_str(" (");
-            output.push_str(short_commit(&change.commit));
+            output.push_str(short_commit(change.commit()));
             output.push_str(")\n");
         }
 

@@ -14,6 +14,7 @@ static TEMPORARY_REPOSITORY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct GitRepository {
     root: PathBuf,
     revision: String,
+    base_revision: Option<String>,
     temporary: bool,
 }
 
@@ -28,8 +29,40 @@ impl GitRepository {
         }
     }
 
+    pub(crate) fn open_comparison(
+        source: &str,
+        revision: &str,
+        base_source: &str,
+        base_revision: &str,
+    ) -> Result<Self> {
+        let root = temporary_repository_path()?;
+
+        fs::create_dir_all(&root)?;
+
+        let result =
+            initialize_comparison_repository(&root, source, revision, base_source, base_revision);
+
+        match result {
+            Ok((revision, base_revision)) => Ok(Self {
+                root,
+                revision,
+                base_revision: Some(base_revision),
+                temporary: true,
+            }),
+
+            Err(error) => {
+                let _ = fs::remove_dir_all(&root);
+                Err(error)
+            }
+        }
+    }
+
     pub(crate) fn revision(&self) -> &str {
         &self.revision
+    }
+
+    pub(crate) fn base_revision(&self) -> Option<&str> {
+        self.base_revision.as_deref()
     }
 
     pub(crate) fn head_files(&self) -> Result<Vec<PathBuf>> {
@@ -101,13 +134,7 @@ impl GitRepository {
             self.commit_changes(&sha, parents.first().map(String::as_str))?
         };
 
-        Ok(Commit {
-            sha,
-            parents,
-            subject,
-            body,
-            changes,
-        })
+        Ok(Commit::new(sha, parents, subject, body, changes))
     }
 
     fn open_local(path: &Path, revision: &str) -> Result<Self> {
@@ -128,6 +155,7 @@ impl GitRepository {
         Ok(Self {
             root,
             revision,
+            base_revision: None,
             temporary: false,
         })
     }
@@ -154,6 +182,7 @@ impl GitRepository {
         Ok(Self {
             root,
             revision,
+            base_revision: None,
             temporary: true,
         })
     }
@@ -194,6 +223,64 @@ impl Drop for GitRepository {
         if self.temporary {
             let _ = fs::remove_dir_all(&self.root);
         }
+    }
+}
+
+fn initialize_comparison_repository(
+    root: &Path,
+    source: &str,
+    revision: &str,
+    base_source: &str,
+    base_revision: &str,
+) -> Result<(String, String)> {
+    run_git(None, &["init", "--bare", root.to_string_lossy().as_ref()])?;
+
+    let source = normalize_source(source)?;
+    let base_source = normalize_source(base_source)?;
+
+    run_git(Some(root), &["fetch", "--no-tags", &source, revision])?;
+
+    let revision = resolve_revision(root, "FETCH_HEAD")?;
+
+    run_git(
+        Some(root),
+        &["fetch", "--no-tags", &base_source, base_revision],
+    )?;
+
+    let base_revision = resolve_revision(root, "FETCH_HEAD")?;
+
+    if !is_ancestor(root, &base_revision, &revision)? {
+        return Err(invalid(format!(
+            "Base {base_revision} is not an ancestor of target {revision}",
+        ))
+        .into());
+    }
+
+    Ok((revision, base_revision))
+}
+
+fn normalize_source(source: &str) -> Result<String> {
+    let path = Path::new(source);
+
+    if path.exists() {
+        return Ok(path.canonicalize()?.to_string_lossy().into_owned());
+    }
+
+    Ok(source.to_owned())
+}
+
+fn is_ancestor(repository: &Path, ancestor: &str, descendant: &str) -> Result<bool> {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(repository)
+        .args(["merge-base", "--is-ancestor", ancestor, descendant])
+        .status()?;
+
+    match status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+
+        _ => Err(invalid("Unable to determine Git ancestry").into()),
     }
 }
 

@@ -1,5 +1,5 @@
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Command {
+pub(crate) enum CliAction {
     Analyze,
     Prepare,
 }

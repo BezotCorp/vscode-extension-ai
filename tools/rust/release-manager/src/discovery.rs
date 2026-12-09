@@ -36,16 +36,10 @@ impl<'a> ReleaseUnitDiscovery<'a> {
 
             let root = path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
 
-            units.push(ReleaseUnit {
-                name,
-                root,
-                manifest: path,
-                kind,
-                current_version,
-            });
+            units.push(ReleaseUnit::new(name, root, path, kind, current_version));
         }
 
-        units.sort_by(|left, right| left.root.cmp(&right.root));
+        units.sort_by(|left, right| left.root().cmp(right.root()));
 
         Ok(units)
     }

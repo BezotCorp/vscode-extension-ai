@@ -2,14 +2,46 @@ use crate::file_change::FileChange;
 
 #[derive(Debug)]
 pub(crate) struct Commit {
-    pub(crate) sha: String,
-    pub(crate) parents: Vec<String>,
-    pub(crate) subject: String,
-    pub(crate) body: String,
-    pub(crate) changes: Vec<FileChange>,
+    sha: String,
+    parents: Vec<String>,
+    subject: String,
+    body: String,
+    changes: Vec<FileChange>,
 }
 
 impl Commit {
+    pub(crate) fn new(
+        sha: String,
+        parents: Vec<String>,
+        subject: String,
+        body: String,
+        changes: Vec<FileChange>,
+    ) -> Self {
+        Self {
+            sha,
+            parents,
+            subject,
+            body,
+            changes,
+        }
+    }
+
+    pub(crate) fn sha(&self) -> &str {
+        &self.sha
+    }
+
+    pub(crate) fn subject(&self) -> &str {
+        &self.subject
+    }
+
+    pub(crate) fn body(&self) -> &str {
+        &self.body
+    }
+
+    pub(crate) fn changes(&self) -> &[FileChange] {
+        &self.changes
+    }
+
     pub(crate) fn parent(&self) -> Option<&str> {
         self.parents.first().map(String::as_str)
     }

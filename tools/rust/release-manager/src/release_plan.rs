@@ -16,30 +16,36 @@ impl ReleasePlan {
 
     pub(crate) fn print(&self) {
         for history in &self.histories {
-            let next_version = history.bump.next_version(&history.unit.current_version);
+            let next_version = history
+                .bump()
+                .next_version(history.unit().current_version());
 
-            println!("{} [{}]", history.unit.name, history.unit.kind.label(),);
+            println!(
+                "{} [{}]",
+                history.unit().name(),
+                history.unit().kind().label(),
+            );
 
-            println!("  path: {}", history.unit.root.display(),);
+            println!("  path: {}", history.unit().root().display(),);
 
-            println!("  current: {}", history.unit.current_version,);
+            println!("  current: {}", history.unit().current_version(),);
 
-            println!("  bump: {}", history.bump.label(),);
+            println!("  bump: {}", history.bump().label(),);
 
             println!("  next: {next_version}");
 
-            if let Some(baseline) = &history.baseline {
+            if let Some(baseline) = history.baseline() {
                 println!("  baseline: {}", short_commit(baseline),);
             }
 
-            println!("  changes: {}", history.changes.len(),);
+            println!("  changes: {}", history.changes().len(),);
 
-            for change in &history.changes {
+            for change in history.changes() {
                 println!(
                     "    {} {} {}",
-                    change.bump.label(),
-                    short_commit(&change.commit),
-                    change.subject,
+                    change.bump().label(),
+                    short_commit(change.commit()),
+                    change.subject(),
                 );
             }
 

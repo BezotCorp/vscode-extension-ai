@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::release_unit::ReleaseUnit;
 use crate::relevant_change::RelevantChange;
@@ -6,19 +6,19 @@ use crate::version_bump::VersionBump;
 
 #[derive(Debug)]
 pub(crate) struct ReleaseUnitHistory {
-    pub(crate) unit: ReleaseUnit,
-    pub(crate) historical_root: PathBuf,
-    pub(crate) historical_manifest: PathBuf,
-    pub(crate) baseline: Option<String>,
-    pub(crate) bump: VersionBump,
-    pub(crate) changes: Vec<RelevantChange>,
+    unit: ReleaseUnit,
+    historical_root: PathBuf,
+    historical_manifest: PathBuf,
+    baseline: Option<String>,
+    bump: VersionBump,
+    changes: Vec<RelevantChange>,
 }
 
 impl ReleaseUnitHistory {
     pub(crate) fn new(unit: ReleaseUnit) -> Self {
         Self {
-            historical_root: unit.root.clone(),
-            historical_manifest: unit.manifest.clone(),
+            historical_root: unit.root().to_path_buf(),
+            historical_manifest: unit.manifest().to_path_buf(),
             unit,
             baseline: None,
             bump: VersionBump::None,
@@ -26,12 +26,36 @@ impl ReleaseUnitHistory {
         }
     }
 
+    pub(crate) fn unit(&self) -> &ReleaseUnit {
+        &self.unit
+    }
+
+    pub(crate) fn historical_root(&self) -> &Path {
+        &self.historical_root
+    }
+
+    pub(crate) fn historical_manifest(&self) -> &Path {
+        &self.historical_manifest
+    }
+
+    pub(crate) fn baseline(&self) -> Option<&str> {
+        self.baseline.as_deref()
+    }
+
+    pub(crate) fn bump(&self) -> VersionBump {
+        self.bump
+    }
+
+    pub(crate) fn changes(&self) -> &[RelevantChange] {
+        &self.changes
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.baseline.is_none()
     }
 
     pub(crate) fn register_change(&mut self, change: RelevantChange) {
-        self.bump = self.bump.max(change.bump);
+        self.bump = self.bump.max(change.bump());
         self.changes.push(change);
     }
 
