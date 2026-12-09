@@ -7,31 +7,11 @@ use std::{
 use syn::{FnArg, ImplItem, Item, ItemImpl, Pat, ReturnType, Type, Visibility};
 
 use crate::{
-    rust_program::RustProgram, rust_source_context::RustSourceContext,
-    type_transpiler::TypeTranspiler, typescript_expression_emitter::TypeScriptExpressionEmitter,
-    typescript_file::TypeScriptFile, typescript_runtime::TypeScriptRuntime,
-    typescript_type::TypeScriptType,
+    behavior_emission::BehaviorEmission, rust_program::RustProgram,
+    rust_source_context::RustSourceContext, type_transpiler::TypeTranspiler,
+    typescript_expression_emitter::TypeScriptExpressionEmitter, typescript_file::TypeScriptFile,
+    typescript_runtime::TypeScriptRuntime, typescript_type::TypeScriptType,
 };
-
-pub(crate) struct BehaviorEmission {
-    files: Vec<TypeScriptFile>,
-    value_exports: BTreeSet<String>,
-    uses_rust_runtime: bool,
-}
-
-impl BehaviorEmission {
-    pub(crate) fn files(self) -> Vec<TypeScriptFile> {
-        self.files
-    }
-
-    pub(crate) fn value_exports(&self) -> &BTreeSet<String> {
-        &self.value_exports
-    }
-
-    pub(crate) fn uses_rust_runtime(&self) -> bool {
-        self.uses_rust_runtime
-    }
-}
 
 pub(crate) struct TypeScriptBehaviorEmitter {
     runtime: TypeScriptRuntime,
@@ -238,11 +218,11 @@ impl TypeScriptBehaviorEmitter {
             value_exports.insert(owner);
         }
 
-        Ok(BehaviorEmission {
+        Ok(BehaviorEmission::new(
             files,
             value_exports,
             uses_rust_runtime,
-        })
+        ))
     }
 
     fn method(

@@ -1,9 +1,8 @@
 use std::error::Error;
 
-use crate::{
-    char_ts::CharTs, duration_ts::DurationTs, f32_ts::F32Ts, i8_ts::I8Ts, i16_ts::I16Ts,
-    i32_ts::I32Ts, i64_ts::I64Ts, i128_ts::I128Ts, isize_ts::IsizeTs, socket_addr_ts::SocketAddrTs,
-    u8_ts::U8Ts, u16_ts::U16Ts, u32_ts::U32Ts, u64_ts::U64Ts, u128_ts::U128Ts, usize_ts::UsizeTs,
+use crate::language_mappings::{
+    CharTs, DurationTs, F32Ts, I8Ts, I16Ts, I32Ts, I64Ts, I128Ts, IsizeTs, SocketAddrTs, U8Ts,
+    U16Ts, U32Ts, U64Ts, U128Ts, UsizeTs,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

@@ -4,11 +4,7 @@ use syn::{
     Expr, ExprCall, ExprMethodCall, ImplItem, Item, ItemFn, ItemImpl, Visibility, visit::Visit,
 };
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum ReachableItem {
-    Function(String),
-    Method { owner: String, name: String },
-}
+use crate::reachable_item::ReachableItem;
 
 pub(crate) struct RustReachability {
     reachable: BTreeSet<ReachableItem>,
