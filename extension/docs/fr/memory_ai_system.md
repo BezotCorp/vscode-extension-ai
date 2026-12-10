@@ -5,7 +5,6 @@
 ## Objet du document
 
 Ce document constitue la spécification de référence pour l'implémentation d'un système de mémoire persistante au sein de l'extension VS Code **BezotCorp AI**.
-
 L'objectif est de créer une mémoire capable de conserver, structurer, enrichir, retrouver et réinjecter les informations issues des interactions entre un développeur, une IA et ses outils.
 
 La conception doit concilier cinq exigences :
@@ -21,19 +20,6 @@ La mémoire doit devenir une infrastructure de connaissance fiable, sans transfo
 ### Périmètre immédiat
 
 Le travail concerne l'extension existante et son évolution cohérente.
-
-Il comprend :
-
-- L'intégration de la mémoire dans l'extension.
-- La persistance durable.
-- Les objets métier et leurs relations.
-- Les branches et révisions.
-- Les quatre niveaux de mémoire.
-- La consolidation incrémentale.
-- Le rappel contextuel.
-- L'intégration aux outils locaux et MCP.
-- Le contrôle des ressources disque.
-- Les interfaces de consultation et de configuration.
 
 Il ne comprend pas :
 
@@ -71,15 +57,12 @@ Cela concerne notamment :
 - Les demandes différées de changement de configuration.
 
 Les UUIDv7 constituent les identités métier.
-
 Les empreintes cryptographiques utilisées pour la déduplication des contenus ne les remplacent jamais.
-
 Un objet ne doit pas recevoir plusieurs identifiants inutiles pour représenter la même identité.
 
 ### 1.2. Relations explicites
 
 Tout objet doit pouvoir référencer les objets dont il dépend.
-
 Les relations doivent permettre de remonter une chaîne de provenance et de retrouver ses conséquences.
 
 Exemple conceptuel :
@@ -102,13 +85,9 @@ Demande utilisateur U1
 ```
 
 Les appels T1, T2 et T3 possèdent trois UUIDv7 distincts.
-
 Le résultat R2 référence explicitement T2, pas simplement « le dernier outil appelé ».
-
 Une même demande peut déclencher plusieurs outils, plusieurs étapes de raisonnement ou plusieurs réponses.
-
 Il ne faut pas imposer une structure artificiellement linéaire lorsque les relations réelles sont multiples.
-
 Une relation causale ne doit jamais être inventée pour combler une donnée manquante.
 
 ### 1.3. Temporalité
@@ -128,47 +107,30 @@ Elle doit permettre de retrouver :
 - Le moment où une connaissance a été corrigée ou invalidée.
 
 L'ordre doit être déterministe.
-
 Un horodatage seul ne suffit pas nécessairement, notamment pour plusieurs opérations effectuées presque simultanément.
-
 Utiliser une représentation d'ordre adaptée au stockage et à TypeScript, sans confondre ordre chronologique et causalité.
 
 ### 1.4. Nature des objets
 
 Ne pas imposer un modèle événementiel artificiel.
-
 Une session est un objet conteneur.
-
 Un message est un objet représentant un message.
-
 Un appel d'outil représente l'appel réel d'un outil.
-
 Un résultat d'outil représente son résultat réel.
-
 Un enrichissement représente une connaissance ou une annotation ajoutée.
-
 Un journal chronologique est autorisé lorsqu'il apporte une valeur technique.
-
 En revanche, il ne doit pas provoquer une duplication systématique de chaque objet sous forme d'un second objet événementiel artificiel.
-
 La priorité est de conserver les objets réels, leurs identités, leur ordre et leurs relations.
 
 ### 1.5. Typage et validation
 
 Utiliser des types TypeScript explicites.
-
 Les catégories fermées doivent être représentées par des unions discriminées ou des mécanismes équivalents.
-
 Un message possède obligatoirement un auteur.
-
 Ne pas déduire l'auteur de sa position dans la conversation.
-
 Deux messages utilisateur peuvent se suivre.
-
 Une réponse de l'IA peut être interrompue ou ne jamais être produite.
-
 Les objets persistants doivent être validés lors de leur lecture.
-
 Aucune donnée externe ou ancienne ne doit être considérée comme structurellement valide sans vérification.
 
 ---
@@ -178,11 +140,8 @@ Aucune donnée externe ou ancienne ne doit être considérée comme structurelle
 ### 2.1. Session comme racine
 
 La session constitue la racine de l'historique conversationnel.
-
 Ne pas imposer une hiérarchie de projets au-dessus des sessions.
-
 Une même session peut traiter plusieurs projets, plusieurs répertoires, plusieurs fichiers et plusieurs domaines.
-
 La mémoire ne doit donc pas supposer qu'une session appartient obligatoirement à un projet unique.
 
 ### 2.2. Messages
@@ -225,23 +184,16 @@ Message M2
 ```
 
 Les objets communs ne doivent pas être copiés inutilement.
-
 Une branche possède son propre UUIDv7 et référence les objets composant son parcours.
-
 L'ordre des messages dans chaque branche doit rester déterministe.
-
 Les branches anciennes peuvent être conservées ou supprimées selon le niveau mémoriel.
-
 Une branche supprimée ne doit jamais être présentée comme récupérable lorsqu'elle ne l'est plus.
 
 ### 2.4. Révisions
 
 Modifier un ancien message ne doit pas altérer silencieusement la version conservée.
-
 Une révision doit disposer d'une identité et de relations explicites avec sa version précédente.
-
 Lorsqu'une modification crée un nouveau parcours conversationnel, celui-ci est représenté par une branche.
-
 Les contenus partagés doivent être mutualisés physiquement lorsque cela est avantageux.
 
 ### 2.5. Interruption
@@ -255,7 +207,6 @@ Une interaction peut être interrompue à n'importe quel moment :
 - Avant la réponse finale.
 
 Le système doit conserver les opérations réellement effectuées dans les limites du niveau choisi.
-
 Il ne doit jamais inventer une réponse finale ou un résultat d'outil pour compléter artificiellement l'historique.
 
 ---
@@ -311,7 +262,6 @@ Enrichissement E1
 ```
 
 Il ne doit pas transformer le message original pour y incorporer l'interprétation.
-
 Ainsi, une réinjection ne doit pas transformer une salutation originale en une autre formulation simplement parce qu'un moteur de consolidation l'a réinterprétée.
 
 ### 3.3. Enrichissements possibles
@@ -368,11 +318,8 @@ Une information issue d'une ancienne branche doit également conserver son conte
 ### 3.5. Évolution des enrichissements
 
 Un enrichissement peut être complété, corrigé, contredit ou invalidé.
-
 Cette évolution doit être traçable.
-
 Les nouvelles versions ou corrections doivent avoir leurs identités et relations propres lorsque nécessaires.
-
 La donnée originelle n'est jamais modifiée pour refléter une nouvelle interprétation.
 
 ### 3.6. Enrichissements issus de plusieurs sources
@@ -391,9 +338,7 @@ Connaissance K1
 ```
 
 La structure doit permettre plusieurs références sources.
-
 Une connaissance peut elle-même servir de source à une consolidation ultérieure.
-
 Cela ne doit toutefois pas créer des duplications artificielles ou des chaînes sans valeur.
 
 ---
@@ -401,9 +346,7 @@ Cela ne doit toutefois pas créer des duplications artificielles ou des chaînes
 ## 4. Quatre niveaux de mémoire
 
 Le développeur choisit explicitement le niveau qui correspond à son besoin et à son budget disque.
-
 Les niveaux représentent des contrats de conservation et de consolidation.
-
 Ils ne doivent pas être présentés comme quatre niveaux d'intelligence du modèle.
 
 ### 4.1. Niveau 1 — Restreinte
@@ -422,9 +365,7 @@ Caractéristiques :
 - Suppression des informations selon la politique de rétention acceptée.
 
 La mémoire restreinte peut oublier.
-
 Cette perte doit être assumée et clairement expliquée.
-
 Les règles essentielles ne doivent pas devenir inaccessibles uniquement parce que ce niveau est minimal.
 
 ### 4.2. Niveau 2 — Étendue
@@ -456,7 +397,6 @@ Caractéristiques :
 - Relations plus riches entre connaissances et observations.
 
 Il faut distinguer clairement les observations d'outils réellement conservées de celles qui ne le sont pas.
-
 Ne jamais prétendre disposer du contenu complet d'un résultat si seule une représentation sélectionnée a été retenue.
 
 ### 4.4. Niveau 4 — Universelle
@@ -480,13 +420,9 @@ Caractéristiques :
 - Possibilité d'accueillir ultérieurement des mécanismes neurosymboliques.
 
 Les contenus volumineux doivent pouvoir être reconstruits intégralement.
-
 L'objectif de conservation universelle n'autorise aucune suppression automatique silencieuse.
-
 La consommation peut atteindre plusieurs gigaoctets, voire davantage sur le long terme.
-
 Ce niveau doit être clairement signalé comme potentiellement très coûteux en stockage et non recommandé par défaut.
-
 L'exhaustivité concerne les informations réellement reçues par le système : elle n'autorise pas à prétendre connaître des données qu'il n'a jamais observées.
 
 ### 4.5. Règle commune
@@ -494,9 +430,7 @@ L'exhaustivité concerne les informations réellement reçues par le système : 
 **La qualité et l'honnêteté de la mémoire doivent exister dans tous les niveaux.**
 
 Une mémoire restreinte peut disposer d'informations enrichies fiables.
-
 Une mémoire universelle peut contenir des hypothèses erronées.
-
 Le volume conservé et la qualité des raisonnements sont deux dimensions différentes.
 
 ---
@@ -527,9 +461,7 @@ Ils peuvent posséder :
 - Un statut de validité.
 
 Ne pas transformer automatiquement une décision locale en règle globale.
-
 Ne pas présenter un invariant ancien comme actuellement applicable s'il a été contredit ou remplacé.
-
 Les invariants ne doivent pas constituer une excuse pour saturer le contexte du modèle : leur sélection pour une demande donnée reste pertinente et contrôlée.
 
 ---
@@ -538,25 +470,13 @@ Les invariants ne doivent pas constituer une excuse pour saturer le contexte du 
 
 ### 6.1. Pas de projet parent obligatoire
 
-Ne pas créer une hiérarchie imposant :
-
-```text
-Projet
-  └── Sessions
-```
-
-Une conversation peut concerner cinquante projets.
-
-Le contexte doit être associé aux opérations effectivement concernées.
+La session reste indépendante de toute hiérarchie de projets, conformément à la section 2.1. Le contexte doit être associé aux opérations effectivement concernées.
 
 ### 6.2. Objets de chemin
 
 Un chemin de travail reconnu peut constituer un objet persistant disposant d'un UUIDv7.
-
 Il doit conserver les informations nécessaires à son identification et à sa contextualisation.
-
 Les messages, outils, observations et enrichissements peuvent référencer un ou plusieurs chemins.
-
 Ne pas inventer une appartenance à un projet sur la seule base du dossier actuellement ouvert dans VS Code.
 
 ### 6.3. Chemins disparus
@@ -570,14 +490,11 @@ Un chemin ancien peut devenir introuvable parce que :
 - Le développeur travaille sur une autre machine.
 
 Le système peut signaler qu'un chemin est actuellement introuvable.
-
 Il ne doit pas en déduire automatiquement que la session correspondante est inutile ou supprimable.
 
 ### 6.4. Autorisations
 
-Une mémoire ancienne indiquant qu'un fichier était accessible ne constitue pas une autorisation actuelle de le modifier ou de le relire.
-
-Les permissions d'exécution restent régies par le système d'autorisations existant.
+Les règles d'autorisation définies en section 12.4 s'appliquent également aux chemins mémorisés.
 
 ---
 
@@ -586,13 +503,9 @@ Les permissions d'exécution restent régies par le système d'autorisations exi
 ### 7.1. Localisation
 
 La mémoire doit être stockée localement.
-
 Aucun service cloud de synchronisation n'est requis.
-
 Aucune application indépendante n'est requise.
-
 Le stockage doit être géré par un composant clairement identifié au sein de l'extension.
-
 Éviter que plusieurs modules écrivent librement et simultanément dans les mêmes données persistantes.
 
 ### 7.2. Durabilité
@@ -611,7 +524,6 @@ Prévoir :
 - Reconstruction des index dérivés lorsque nécessaire.
 
 La fermeture de VS Code peut être brutale.
-
 Il ne faut donc pas dépendre d'un unique événement de fermeture pour sauvegarder les données importantes.
 
 ### 7.3. Séparation logique et physique
@@ -633,7 +545,6 @@ ToolResult R2
 ```
 
 Deux résultats distincts peuvent référencer un même bloc de contenu lorsque leurs octets sont strictement identiques.
-
 Leurs identités, contextes et temporalités restent distincts.
 
 ### 7.4. Optimisations recherchées
@@ -651,11 +562,8 @@ Leurs identités, contextes et temporalités restent distincts.
 - Limitation des réécritures physiques inutiles.
 
 Ces optimisations doivent être évaluées selon leur coût réel.
-
 Le format binaire ne garantit pas à lui seul une réduction importante.
-
 Une empreinte SHA-256 n'est pas un algorithme de compression.
-
 Un delta n'est pas forcément plus petit qu'un contenu complet compressé.
 
 ### 7.5. Exemple de versions d'un fichier
@@ -677,13 +585,11 @@ Le moteur physique peut utiliser :
 - Une combinaison de ces mécanismes.
 
 Il doit choisir une représentation cohérente avec les garanties de reconstruction et les performances.
-
 Limiter les chaînes de dépendance excessives : retrouver une version ne doit pas exiger de rejouer indéfiniment des milliers d'opérations.
 
 ### 7.6. Gestion des références partagées
 
 Si plusieurs sessions ou branches utilisent un même bloc physique, supprimer l'une d'elles ne doit pas détruire le contenu encore nécessaire aux autres.
-
 La récupération d'espace doit tenir compte des références réellement restantes.
 
 Il faut distinguer :
@@ -714,9 +620,7 @@ Ne pas annoncer de taux de compression garanti sans mesures.
 ### 8.1. Principe
 
 Le développeur décide du budget mémoire.
-
 L'extension recommande une valeur en fonction de l'espace réellement disponible sur le volume de stockage concerné.
-
 Ne pas calculer le budget uniquement à partir de la capacité totale du SSD.
 
 ### 8.2. Recommandations automatiques
@@ -748,11 +652,8 @@ Pour le niveau Universelle :
 ### 8.3. Liberté du développeur
 
 Ces valeurs sont des recommandations.
-
 Le développeur peut choisir moins ou plus.
-
 Une fois un budget explicitement choisi, il ne doit pas être silencieusement remplacé chaque fois que l'espace disque évolue.
-
 La baisse de l'espace libre peut déclencher une alerte et une nouvelle recommandation.
 
 ### 8.4. Gestion des limites
@@ -767,9 +668,7 @@ Le système doit connaître :
 - Les conséquences des suppressions.
 
 Un budget atteint ne doit pas provoquer une perte arbitraire de données.
-
 En niveau Universelle, il faut suspendre les nouvelles captures impossibles à garantir, avertir le développeur et ne pas prétendre avoir enregistré des données absentes.
-
 Ne pas laisser une erreur de persistance passer pour une sauvegarde réussie.
 
 ---
@@ -832,11 +731,8 @@ Le développeur doit pouvoir examiner :
 - Les invariants transversaux concernés.
 
 Les suppressions manuelles nécessitent un accord explicite.
-
 Les suppressions automatiques ne sont permises que dans les limites du contrat mémoriel préalablement accepté.
-
 Une session supprimée doit être réellement supprimée selon la politique choisie, et non conservée clandestinement dans un autre index ou enrichissement.
-
 Les références partagées doivent être traitées correctement.
 
 ---
@@ -846,11 +742,8 @@ Les références partagées doivent être traitées correctement.
 ### 10.1. Principe
 
 La consolidation enrichit progressivement les données disponibles.
-
 Elle ne doit pas remplacer ni falsifier les originaux conservés.
-
 La consolidation n'est jamais un prérequis à l'utilisation d'une donnée.
-
 Une information brute est immédiatement consultable dès qu'elle est enregistrée.
 
 ### 10.2. Consolidation incrémentale
@@ -883,29 +776,21 @@ La simple réouverture de VS Code ne constitue pas une raison de retraiter toute
 ### 10.3. Dépendances
 
 Les enrichissements connaissent leurs sources.
-
 Lorsqu'une nouvelle donnée apparaît, le moteur recherche les connaissances potentiellement concernées.
-
 Il ne doit pas réexaminer toute la mémoire sans nécessité.
-
 Les dépendances doivent permettre des réévaluations ciblées.
 
 ### 10.4. Pendant une conversation
 
 La consolidation peut fonctionner pendant une session active.
-
 L'IA principale peut consulter les enrichissements déjà disponibles.
-
 Une donnée reçue quelques instants auparavant peut être enrichie et réutilisée au cours de la même session.
-
 Une session n'a pas besoin d'être terminée pour que ses informations soient consolidables.
-
 La consolidation peut également traiter des données plus anciennes pendant que l'IA principale travaille sur une nouvelle demande.
 
 ### 10.5. Pendant l'inactivité
 
 Lorsque l'extension est active mais que l'IA principale n'effectue pas de tâche prioritaire, le système peut effectuer les travaux de consolidation en attente.
-
 L'inactivité est une opportunité d'exécution, pas un déclencheur de réanalyse générale.
 
 ### 10.6. Charge de travail
@@ -921,7 +806,6 @@ Elle ne doit pas :
 - Imposer systématiquement une seconde inférence lourde.
 
 Privilégier des unités de travail courtes, incrémentales et interrompables.
-
 La priorité reste l'expérience du développeur et les opérations de l'IA principale.
 
 ### 10.7. Interruption et reprise
@@ -937,9 +821,7 @@ Si VS Code ferme :
 ### 10.8. Consolidation non disponible
 
 Si un enrichissement n'est pas encore disponible, le rappel retourne simplement la donnée originelle et les enrichissements existants.
-
 Ne pas bloquer le rappel.
-
 Ne pas inventer un enrichissement manquant.
 
 ### 10.9. Moteur d'enrichissement
@@ -963,9 +845,7 @@ Les capacités réellement disponibles doivent être distinguées des extensions
 ### 11.1. Principe
 
 Le modèle ne doit pas recevoir automatiquement l'intégralité de l'historique des sessions.
-
 Le rappel doit être pertinent, sélectif et contrôlé.
-
 L'objectif est d'augmenter la qualité du contexte transmis sans gaspiller la fenêtre de contexte.
 
 ### 11.2. Recherche mémorielle
@@ -1034,13 +914,11 @@ Elle peut contenir :
 - Des indications de validité ou d'incertitude.
 
 Les originaux ne sont jamais modifiés pour fabriquer le contexte injecté.
-
 Une information issue d'une branche abandonnée ou ancienne doit être identifiée comme telle lorsque cette distinction est pertinente.
 
 ### 11.5. Lacunes mémorielles
 
 Si une ancienne branche ou un résultat d'outil a été supprimé, l'IA ne doit pas prétendre le retrouver.
-
 Une synthèse sans original encore disponible ne doit pas être présentée comme une citation vérifiable.
 
 Les réponses doivent distinguer :
@@ -1054,11 +932,8 @@ Les réponses doivent distinguer :
 ### 11.6. Limites de contexte
 
 Le moteur de rappel doit respecter les budgets de contexte.
-
 Éviter les retours massifs non demandés.
-
 Permettre de récupérer davantage de détails lorsque nécessaire.
-
 La pertinence et les garanties de provenance priment sur la quantité brute injectée.
 
 ---
@@ -1067,23 +942,7 @@ La pertinence et les garanties de provenance priment sur la quantité brute inje
 
 ### 12.1. Préserver l'architecture actuelle
 
-L'extension possède déjà des outils locaux, distants et MCP, ainsi qu'un système d'autorisations.
-
-Ne pas les réécrire inutilement.
-
-Intégrer la mémoire à leur fonctionnement existant.
-
-Le système actuel comporte notamment des capacités de :
-
-- Lecture et écriture de fichiers.
-- Recherche.
-- Exploration des répertoires.
-- Exécution de commandes.
-- Sélection de texte.
-- Accès distant HTTP selon les outils disponibles.
-- Appels MCP.
-
-Le code réel du dépôt fait autorité pour les noms exacts et les interfaces.
+La mémoire doit s'intégrer au fonctionnement des outils locaux, distants et MCP existants, en préservant le système d'autorisations.
 
 ### 12.2. Traçabilité des outils
 
@@ -1112,25 +971,19 @@ Préserver les distinctions existantes entre :
 - Résultat inconnu ou incertain.
 
 Une permission refusée ne doit pas être assimilée à une erreur technique.
-
 Une absence de réponse de l'utilisateur ne doit pas devenir artificiellement un refus.
-
 Un outil potentiellement exécuté avant une interruption ne doit pas être relancé aveuglément.
 
 ### 12.4. Autorisations
 
 Conserver les modes et mécanismes d'autorisation existants.
-
 Le niveau mémoriel n'accorde pas de nouvelles permissions sur les fichiers, commandes, ressources réseau ou outils.
-
 La mémoire d'une autorisation ancienne n'est pas une autorisation actuelle.
-
 Le système mémoriel doit respecter les protections et décisions existantes.
 
 ### 12.5. Enrichissement des résultats d'outils
 
 L'enrichissement contextuel destiné à l'IA est transversal.
-
 Il ne se limite pas à l'interface graphique.
 
 Un résultat peut fournir :
@@ -1161,7 +1014,6 @@ Cela ne doit pas empêcher l'exécution normale des outils ni leur utilisation d
 ## 13. Interface utilisateur
 
 L'interface doit rester cohérente avec l'extension VS Code existante.
-
 Ne pas développer une application graphique externe.
 
 ### 13.1. Configuration de la mémoire
@@ -1178,7 +1030,6 @@ Permettre de consulter et choisir :
 - Conséquences du niveau choisi.
 
 La Restreinte est le niveau par défaut.
-
 Les engagements de conservation doivent être compréhensibles avant activation.
 
 ### 13.2. Transparence
@@ -1198,9 +1049,7 @@ La fiabilité ne doit pas être vendue comme une garantie de mémoire infinie.
 ### 13.3. Gestion des archives
 
 Prévoir la consultation des sessions et branches, avec les informations de stockage définies précédemment.
-
 Le développeur doit pouvoir identifier les archives anciennes ou volumineuses.
-
 Il doit pouvoir prendre des décisions ciblées sans être obligé de supprimer toute sa mémoire.
 
 ### 13.4. État de consolidation
@@ -1236,9 +1085,7 @@ Une demande n'implique pas une application immédiate.
 ### 14.2. Cohérence
 
 Si une conversation, un appel d'outil, une écriture ou une consolidation incompatible avec la transition est en cours, le changement attend un point de cohérence.
-
 Le système peut suspendre temporairement le lancement de nouveaux travaux de consolidation pour atteindre ce point.
-
 Il ne doit pas attendre indéfiniment la fin de tous les travaux futurs.
 
 ### 14.3. Passage à un niveau supérieur
@@ -1276,25 +1123,19 @@ Nouveau niveau demandé : Restreinte
 ```
 
 Dans ce cas, il est pertinent de mettre en avant les options permettant de libérer de l'espace.
-
 La recommandation ne doit pas être une suppression automatique.
 
 ### 14.6. Transition différée et reprise
 
 La demande doit être persistée.
-
 Si VS Code s'arrête avant son application, elle doit pouvoir être reprise à la prochaine activation.
-
 Le niveau actif ne change qu'après application cohérente.
-
 Une transition échouée doit rester identifiable.
-
 Le développeur doit connaître l'état réel, pas seulement le niveau souhaité.
 
 ### 14.7. Annulation
 
 Une demande encore en attente peut être annulée.
-
 Une transition déjà engagée dans une opération critique doit atteindre un état cohérent avant d'être considérée comme terminée ou échouée.
 
 ---
@@ -1328,15 +1169,12 @@ Lorsqu'une source originale est supprimée :
 ### 15.3. Références physiques
 
 Les contenus physiques mutualisés ne sont supprimables que lorsqu'aucune donnée conservée ne les référence encore.
-
 La récupération d'espace doit être cohérente et vérifiable.
 
 ### 15.4. Suppression automatique
 
 Elle n'est autorisée que pour les niveaux et situations où elle fait explicitement partie du contrat accepté.
-
 Aucune suppression arbitraire de l'historique exhaustif Universel.
-
 Les actions destructrices manuelles doivent être précédées d'une présentation intelligible de leurs conséquences.
 
 ---
@@ -1346,11 +1184,8 @@ Les actions destructrices manuelles doivent être précédées d'une présentati
 ### 16.1. Architecture retenue
 
 Le moteur mémoriel appartient à l'extension.
-
 Il ne dépend pas d'une application installée séparément.
-
 Il n'exige pas de processus permanent.
-
 Il ne nécessite pas de service système.
 
 ### 16.2. Activation
@@ -1380,11 +1215,8 @@ Ces responsabilités ne doivent pas provoquer de blocages perceptibles de l'exte
 ### 16.4. Fermeture
 
 Lorsque VS Code et l'extension s'arrêtent, les traitements mémoriels s'arrêtent.
-
 Le système doit être conçu pour cette éventualité, y compris en cas de fermeture brutale.
-
 Il ne faut pas promettre une consolidation après fermeture sans infrastructure spécifique.
-
 Cette infrastructure n'est pas demandée dans cette phase.
 
 ---
@@ -1392,7 +1224,6 @@ Cette infrastructure n'est pas demandée dans cette phase.
 ## 17. Architecture logicielle recommandée
 
 La structure exacte doit être adaptée au dépôt existant.
-
 Ne pas réorganiser gratuitement les modules déjà fonctionnels.
 
 Séparer clairement les responsabilités :
@@ -1473,7 +1304,6 @@ Responsable des liens avec :
 - Les Webviews et commandes VS Code.
 
 Ces séparations sont logiques. Elles ne constituent pas une obligation de créer autant de processus, ni autant de structures que possible.
-
 Chaque abstraction doit avoir une responsabilité concrète.
 
 ---
@@ -1481,8 +1311,6 @@ Chaque abstraction doit avoir une responsabilité concrète.
 ## 18. Compatibilité et migration de l'existant
 
 Le dépôt possède déjà un fonctionnement conversationnel et des mécanismes de persistance.
-
-Avant toute modification, examiner le code réel.
 
 Préserver :
 
@@ -1494,7 +1322,6 @@ Préserver :
 - Les outils MCP.
 - Les fournisseurs de modèles.
 - Les messages d'erreur et résultats structurés existants.
-- Les modifications non liées présentes dans le dépôt.
 
 Si une migration de données est nécessaire :
 
@@ -1519,7 +1346,7 @@ Les relations réellement enregistrées doivent être fiables et vérifiables.
 
 ### 19.2. Intégrité
 
-Un original conservé ne doit pas être modifié par une consolidation.
+Respecter l'intégrité des originaux définie en section 3.1.
 
 ### 19.3. Cohérence
 
@@ -1531,7 +1358,7 @@ Une opération interrompue doit pouvoir être identifiée et reprise lorsqu'une 
 
 ### 19.5. Déduplication
 
-La mutualisation physique ne doit pas fusionner les identités métier.
+Respecter la séparation entre identité métier et représentation physique définie en section 7.3.
 
 ### 19.6. Rétention
 
@@ -1558,13 +1385,9 @@ La mémoire ne doit pas servir à contourner une permission d'outil, une interdi
 ## 20. Stratégie de réalisation
 
 L'objectif est une implémentation cohérente de la mémoire dans l'extension actuelle.
-
 Ne pas ajouter de service autonome ni repousser artificiellement la fonctionnalité pour préparer une architecture distribuée future.
-
 Ne pas construire une IA neurosymbolique complète dès cette phase.
-
 Ne pas se limiter non plus à un faux système de mémoire qui ne ferait qu'enregistrer quelques résumés sans relations, provenance ni gestion des branches.
-
 L'implémentation doit respecter les garanties du modèle.
 
 ### Impératif
@@ -1610,162 +1433,90 @@ Ces possibilités ne doivent pas justifier une complexité prématurée.
 
 ---
 
-## 21. Consignes de travail pour Claude
-
-1. Examiner l'architecture réelle du dépôt avant de modifier le code.
-
-2. Identifier les composants déjà existants qui peuvent être réutilisés.
-
-3. Préserver les modifications utilisateur non liées au travail demandé, notamment les changements existants dans les fichiers de configuration et de dépendances.
-
-4. Travailler dans la branche courante sans créer de branche, commit, push ou pull request non demandés.
-
-5. Ne pas remplacer inutilement des composants fonctionnels par une nouvelle architecture artificielle.
-
-6. Ne pas imposer un modèle événementiel universel si des objets métier correctement liés satisfont les exigences.
-
-7. Ne pas créer d'objets ou de structures redondants pour représenter la même réalité.
-
-8. Ne pas modifier silencieusement les données historiques.
-
-9. Ne pas inventer de données manquantes lors des migrations.
-
-10. Ne pas introduire de service permanent ni d'application supplémentaire.
-
-11. Respecter le système de permissions existant.
-
-12. Ne pas ajouter de tests permanents sans demande explicite. Effectuer les vérifications de compilation, de formatage et de cohérence possibles, en signalant précisément ce qui a été vérifié.
-
-13. Ne pas considérer une compilation réussie comme une preuve suffisante de fiabilité de la persistance.
-
-14. Signaler explicitement les limitations techniques et les garanties non encore satisfaites.
-
-15. Privilégier une réalisation cohérente et intégrée plutôt qu'une succession de modifications fragmentaires et contradictoires.
-
-16. Ne pas affirmer qu'une fonctionnalité est terminée si son comportement réel n'a pas été vérifié.
-
-17. Documenter les décisions techniques qui ont un impact sur la durabilité des données.
-
----
-
-## 22. Critères de validation fonctionnelle
+## 21. Critères de validation fonctionnelle
 
 L'architecture sera considérée cohérente si elle peut satisfaire notamment les scénarios suivants.
 
 ### Scénario A — Plusieurs outils
 
 Une demande utilisateur déclenche trois appels distincts.
-
 Chaque appel possède son propre UUIDv7.
-
 Chaque résultat retrouve exactement son appel.
-
 La demande initiale et l'éventuelle réponse finale restent reliées aux opérations concernées.
 
 ### Scénario B — Branche révisée
 
 L'utilisateur modifie une ancienne demande.
-
 Un nouveau parcours conversationnel est créé.
-
 L'ancien parcours n'est pas réécrit.
-
 Les objets communs sont mutualisés plutôt que copiés inutilement.
 
 ### Scénario C — Enrichissement
 
 Un message possède une catégorie et une émotion supposée.
-
 Le contenu du message reste inchangé.
-
 Une nouvelle information permet d'ajouter une seconde émotion ou de corriger la première.
-
 L'historique de cette évolution reste traçable.
 
 ### Scénario D — Consolidation en cours
 
 L'IA demande un souvenir alors que son enrichissement est encore en traitement.
-
 Le système retourne immédiatement l'original et les enrichissements déjà validés.
-
 Aucune attente de consolidation n'est imposée.
 
 ### Scénario E — Nouvelle contradiction
 
 Une règle ancienne est contredite par une déclaration ultérieure.
-
 Seules les connaissances concernées sont réexaminées.
-
 L'ancienne règle ne disparaît pas silencieusement de l'histoire.
 
 ### Scénario F — Restreinte
 
 Une ancienne branche a été purgée conformément au niveau accepté.
-
 Le système ne prétend pas pouvoir la restaurer.
-
 Les invariants importants encore conservés restent exploitables, avec indication de provenance lorsque disponible.
 
 ### Scénario G — Universelle
 
 Un même fichier est lu de nombreuses fois avec des versions différentes.
-
 Chaque observation reste identifiable.
-
 Les contenus conservés peuvent être reconstruits intégralement.
-
 Le stockage physique évite autant que possible les duplications inutiles.
 
 ### Scénario H — Changement de niveau
 
 Une transition est demandée pendant une opération.
-
 Le niveau actif reste identifiable.
-
 La transition attend un état cohérent.
-
 Le changement est appliqué ou signalé comme impossible, sans état partiellement validé.
 
 ### Scénario I — Disque presque plein
 
 Le système constate que l'espace libre devient faible.
-
 Il informe le développeur.
-
 Il propose notamment les anciennes sessions, les données volumineuses et les chemins introuvables.
-
 Il estime l'espace récupérable.
-
 Il ne détruit pas arbitrairement des archives protégées.
 
 ### Scénario J — Fermeture brutale
 
 VS Code s'arrête pendant une consolidation.
-
 Les données déjà validées restent utilisables.
-
 Les travaux incomplets sont identifiables.
-
 La reprise n'entraîne ni corruption ni duplication logique.
 
 ### Scénario K — Suppression d'une session
 
 Le développeur supprime une ancienne session.
-
 Les dépendances sont examinées.
-
 Les blocs partagés encore utilisés sont conservés.
-
 Les données propres à la session sont supprimées selon les garanties annoncées.
-
 Les connaissances restantes ne présentent pas une provenance fictive.
 
 ### Scénario L — Rappel transverse
 
 Une règle globale ancienne s'applique à une nouvelle demande dans une autre session.
-
 Le système peut la retrouver sans injecter l'intégralité des anciennes conversations.
-
 Son champ d'application et son statut restent vérifiables.
 
 ---
@@ -1777,11 +1528,7 @@ BezotCorp AI doit disposer d'une mémoire structurée autour d'un principe centr
 **Les données originelles constituent le vécu ; les enrichissements construisent la connaissance ; les relations et la temporalité permettent d'en retrouver la provenance.**
 
 Les quatre niveaux de mémoire permettent au développeur de choisir le compromis qui lui convient entre conservation, enrichissement et consommation disque.
-
 La consolidation doit être incrémentale, légère et disponible pendant les conversations.
-
 Le rappel doit être sélectif, traçable et honnête quant aux limites de ce qui a réellement été conservé.
-
 L'ensemble doit fonctionner directement dans l'extension VS Code, sans dépendance à une application autonome.
-
 L'objectif n'est pas seulement de stocker des discussions : il est de construire une infrastructure de mémoire durable, évolutive et exploitable, capable de servir ultérieurement des formes de raisonnement plus avancées, tout en respectant les ressources, les permissions et les décisions du développeur.

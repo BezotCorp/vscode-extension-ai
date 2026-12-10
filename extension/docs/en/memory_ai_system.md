@@ -5,7 +5,6 @@
 ## Purpose of this document
 
 This document is the reference specification for implementing a persistent memory system within the **BezotCorp AI** VS Code extension.
-
 The goal is to build memory capable of retaining, structuring, enriching, retrieving and reinjecting information from interactions between a developer, an AI and its tools.
 
 The design must reconcile five requirements:
@@ -21,19 +20,6 @@ Memory must become reliable knowledge infrastructure without turning the VS Code
 ### Immediate scope
 
 The work concerns the existing extension and its coherent evolution.
-
-It includes:
-
-- Integrating memory into the extension.
-- Durable persistence.
-- Domain objects and their relationships.
-- Branches and revisions.
-- The four memory levels.
-- Incremental consolidation.
-- Contextual recall.
-- Integration with local and MCP tools.
-- Control of disk resources.
-- Browsing and configuration interfaces.
 
 It does not include:
 
@@ -71,15 +57,12 @@ This includes, in particular:
 - Deferred configuration change requests.
 
 UUIDv7 identifiers are domain identities.
-
 Cryptographic hashes used for content deduplication never replace them.
-
 An object must not receive multiple unnecessary identifiers representing the same identity.
 
 ### 1.2. Explicit relationships
 
 Every object must be able to reference the objects on which it depends.
-
 Relationships must allow a provenance chain to be traced backward and its consequences to be found.
 
 Conceptual example:
@@ -102,13 +85,9 @@ User request U1
 ```
 
 Calls T1, T2 and T3 have three distinct UUIDv7 identifiers.
-
 Result R2 explicitly references T2, rather than simply “the last tool called”.
-
 One request may trigger several tools, several reasoning steps or several responses.
-
 Do not impose an artificially linear structure when actual relationships are multiple.
-
 Never invent a causal relationship to fill a gap in the data.
 
 ### 1.3. Time and ordering
@@ -128,47 +107,30 @@ It must make it possible to retrieve:
 - When knowledge was corrected or invalidated.
 
 Ordering must be deterministic.
-
 A timestamp alone is not necessarily sufficient, particularly for operations performed almost simultaneously.
-
 Use an ordering representation suitable for storage and TypeScript without confusing chronological order with causality.
 
 ### 1.4. Nature of objects
 
 Do not impose an artificial event model.
-
 A session is a container object.
-
 A message is an object representing a message.
-
 A tool call represents an actual tool invocation.
-
 A tool result represents its actual result.
-
 An enrichment represents added knowledge or annotation.
-
 A chronological log is permitted when it provides technical value.
-
 However, it must not systematically duplicate each object as a second artificial event object.
-
 The priority is to retain actual objects, their identities, order and relationships.
 
 ### 1.5. Typing and validation
 
 Use explicit TypeScript types.
-
 Closed categories must be represented by discriminated unions or equivalent mechanisms.
-
 Every message must have an author.
-
 Do not infer authorship from position in the conversation.
-
 Two user messages may follow one another.
-
 An AI response may be interrupted or never produced.
-
 Persistent objects must be validated when read.
-
 No external or old data may be treated as structurally valid without verification.
 
 ---
@@ -178,11 +140,8 @@ No external or old data may be treated as structurally valid without verificatio
 ### 2.1. Session as the root
 
 The session is the root of conversation history.
-
 Do not impose a project hierarchy above sessions.
-
 One session may address several projects, directories, files and domains.
-
 Memory must therefore not assume that a session necessarily belongs to a single project.
 
 ### 2.2. Messages
@@ -225,23 +184,16 @@ Message M2
 ```
 
 Shared objects must not be copied unnecessarily.
-
 A branch has its own UUIDv7 and references the objects forming its path.
-
 Message order within each branch must remain deterministic.
-
 Old branches may be retained or deleted according to the memory level.
-
 A deleted branch must never be presented as recoverable when it no longer is.
 
 ### 2.4. Revisions
 
 Editing an old message must not silently alter the retained version.
-
 A revision must have an identity and explicit relationships with its previous version.
-
 When an edit creates a new conversation path, that path is represented by a branch.
-
 Shared content must be physically shared when beneficial.
 
 ### 2.5. Interruption
@@ -255,7 +207,6 @@ An interaction may be interrupted at any time:
 - Before the final response.
 
 The system must retain the operations actually performed within the chosen level's limits.
-
 It must never invent a final response or tool result to artificially complete the history.
 
 ---
@@ -311,7 +262,6 @@ Enrichment E1
 ```
 
 It must not transform the original message to incorporate the interpretation.
-
 Reinjection must therefore not transform an original greeting into another formulation simply because a consolidation engine reinterpreted it.
 
 ### 3.3. Possible enrichments
@@ -368,11 +318,8 @@ Information from an old branch must also retain its historical context.
 ### 3.5. Evolution of enrichments
 
 An enrichment may be extended, corrected, contradicted or invalidated.
-
 This evolution must be traceable.
-
 New versions or corrections must have their own identities and relationships when needed.
-
 Original data is never modified to reflect a new interpretation.
 
 ### 3.6. Enrichments from multiple sources
@@ -391,9 +338,7 @@ Knowledge K1
 ```
 
 The structure must support multiple source references.
-
 A knowledge item may itself serve as a source for subsequent consolidation.
-
 However, this must not create artificial duplication or chains without value.
 
 ---
@@ -401,9 +346,7 @@ However, this must not create artificial duplication or chains without value.
 ## 4. Four memory levels
 
 The developer explicitly chooses the level matching their needs and disk budget.
-
 Levels represent retention and consolidation contracts.
-
 They must not be presented as four levels of model intelligence.
 
 ### 4.1. Level 1 — Restricted
@@ -422,9 +365,7 @@ Characteristics:
 - Information deleted according to the accepted retention policy.
 
 Restricted memory may forget.
-
 This loss must be acknowledged and clearly explained.
-
 Essential rules must not become inaccessible solely because this level is minimal.
 
 ### 4.2. Level 2 — Extended
@@ -456,7 +397,6 @@ Characteristics:
 - Richer relationships between knowledge and observations.
 
 Clearly distinguish tool observations actually retained from those not retained.
-
 Never claim to have a complete result's content if only a selected representation was retained.
 
 ### 4.4. Level 4 — Universal
@@ -480,13 +420,9 @@ Characteristics:
 - Support for future neurosymbolic mechanisms.
 
 Large content must be fully reconstructible.
-
 Universal retention does not authorize any silent automatic deletion.
-
 Usage may reach several gigabytes or more over time.
-
 This level must be clearly identified as potentially very costly in storage and not recommended by default.
-
 Exhaustiveness concerns information actually received by the system: it does not authorize claims to know data never observed.
 
 ### 4.5. Common rule
@@ -494,9 +430,7 @@ Exhaustiveness concerns information actually received by the system: it does not
 **Memory quality and honesty must exist at every level.**
 
 Restricted memory may contain reliable enriched information.
-
 Universal memory may contain incorrect hypotheses.
-
 Retained volume and reasoning quality are two different dimensions.
 
 ---
@@ -527,9 +461,7 @@ They may have:
 - Validity status.
 
 Do not automatically turn a local decision into a global rule.
-
 Do not present an old invariant as currently applicable if it has been contradicted or replaced.
-
 Invariants must not be an excuse to saturate model context: selection for a given request remains relevant and controlled.
 
 ---
@@ -538,25 +470,13 @@ Invariants must not be an excuse to saturate model context: selection for a give
 
 ### 6.1. No mandatory parent project
 
-Do not create a hierarchy imposing:
-
-```text
-Project
-  └── Sessions
-```
-
-A conversation may concern fifty projects.
-
-Context must be associated with the operations actually concerned.
+Sessions remain independent of any project hierarchy, as defined in section 2.1. Context must be associated with the operations actually concerned.
 
 ### 6.2. Path objects
 
 A recognized working path may be a persistent object with a UUIDv7.
-
 It must retain the information needed for identification and contextualization.
-
 Messages, tools, observations and enrichments may reference one or more paths.
-
 Do not invent project membership solely from the folder currently open in VS Code.
 
 ### 6.3. Missing paths
@@ -570,14 +490,11 @@ An old path may become unavailable because:
 - The developer is working on another machine.
 
 The system may report that a path is currently unavailable.
-
 It must not automatically infer that the corresponding session is useless or eligible for deletion.
 
 ### 6.4. Permissions
 
-An old memory indicating that a file was accessible is not current permission to modify or reread it.
-
-Execution permissions remain governed by the existing permission system.
+The permission rules defined in section 12.4 also apply to remembered paths.
 
 ---
 
@@ -586,13 +503,9 @@ Execution permissions remain governed by the existing permission system.
 ### 7.1. Location
 
 Memory must be stored locally.
-
 No cloud synchronization service is required.
-
 No independent application is required.
-
 Storage must be managed by a clearly identified component within the extension.
-
 Avoid allowing several modules to write freely and simultaneously to the same persistent data.
 
 ### 7.2. Durability
@@ -611,7 +524,6 @@ Provide:
 - Reconstruction of derived indexes when necessary.
 
 VS Code may close abruptly.
-
 Therefore, saving important data must not depend on a single shutdown event.
 
 ### 7.3. Logical and physical separation
@@ -633,7 +545,6 @@ ToolResult R2
 ```
 
 Two distinct results may reference the same content block when their bytes are strictly identical.
-
 Their identities, contexts, timing and order remain distinct.
 
 ### 7.4. Target optimizations
@@ -651,11 +562,8 @@ Study a combination of:
 - Limiting unnecessary physical rewrites.
 
 These optimizations must be assessed against their actual cost.
-
 Binary format alone does not guarantee a substantial reduction.
-
 A SHA-256 hash is not a compression algorithm.
-
 A delta is not necessarily smaller than compressed full content.
 
 ### 7.5. File version example
@@ -677,13 +585,11 @@ The physical engine may use:
 - A combination of these mechanisms.
 
 It must choose a representation consistent with reconstruction guarantees and performance.
-
 Limit excessive dependency chains: retrieving a version must not require endlessly replaying thousands of operations.
 
 ### 7.6. Shared reference management
 
 If several sessions or branches use the same physical block, deleting one must not destroy content still needed by others.
-
 Space reclamation must account for actual remaining references.
 
 Distinguish:
@@ -714,9 +620,7 @@ Do not claim a guaranteed compression ratio without measurements.
 ### 8.1. Principle
 
 The developer decides the memory budget.
-
 The extension recommends a value based on space actually available on the relevant storage volume.
-
 Do not calculate the budget solely from the SSD's total capacity.
 
 ### 8.2. Automatic recommendations
@@ -748,11 +652,8 @@ For the Universal level:
 ### 8.3. Developer freedom
 
 These values are recommendations.
-
 The developer may choose less or more.
-
 Once a budget has been explicitly chosen, it must not be silently replaced whenever disk space changes.
-
 Reduced free space may trigger an alert and a new recommendation.
 
 ### 8.4. Limit management
@@ -767,9 +668,7 @@ The system must know:
 - Deletion consequences.
 
 Reaching a budget must not cause arbitrary data loss.
-
 At the Universal level, suspend new captures that cannot be guaranteed, notify the developer and do not claim to have recorded absent data.
-
 Do not let a persistence error pass as a successful save.
 
 ---
@@ -832,11 +731,8 @@ The developer must be able to inspect:
 - Affected cross-cutting invariants.
 
 Manual deletions require explicit agreement.
-
 Automatic deletions are permitted only within the previously accepted memory contract.
-
 A deleted session must actually be deleted according to the chosen policy, rather than secretly retained in another index or enrichment.
-
 Shared references must be handled correctly.
 
 ---
@@ -846,11 +742,8 @@ Shared references must be handled correctly.
 ### 10.1. Principle
 
 Consolidation progressively enriches available data.
-
 It must not replace or falsify retained originals.
-
 Consolidation is never a prerequisite for using data.
-
 Raw information is immediately available for consultation once saved.
 
 ### 10.2. Incremental consolidation
@@ -883,29 +776,21 @@ Simply reopening VS Code is not a reason to reprocess all memory.
 ### 10.3. Dependencies
 
 Enrichments know their sources.
-
 When new data appears, the engine searches for potentially affected knowledge.
-
 It must not reexamine all memory unnecessarily.
-
 Dependencies must support targeted reevaluations.
 
 ### 10.4. During a conversation
 
 Consolidation may run during an active session.
-
 The main AI may consult enrichments already available.
-
 Data received moments earlier may be enriched and reused within the same session.
-
 A session need not be finished before its information can be consolidated.
-
 Consolidation may also process older data while the main AI works on a new request.
 
 ### 10.5. During inactivity
 
 When the extension is active but the main AI is not performing a priority task, the system may perform pending consolidation work.
-
 Inactivity is an execution opportunity, not a trigger for general reanalysis.
 
 ### 10.6. Workload
@@ -921,7 +806,6 @@ It must not:
 - Systematically require a second expensive inference.
 
 Prefer short, incremental, interruptible work units.
-
 The developer's experience and the main AI's operations remain the priority.
 
 ### 10.7. Interruption and recovery
@@ -937,9 +821,7 @@ If VS Code closes:
 ### 10.8. Unavailable consolidation
 
 If an enrichment is not yet available, recall simply returns the original data and existing enrichments.
-
 Do not block recall.
-
 Do not invent a missing enrichment.
 
 ### 10.9. Enrichment engine
@@ -963,9 +845,7 @@ Actually available capabilities must be distinguished from future extensions.
 ### 11.1. Principle
 
 The model must not automatically receive all session history.
-
 Recall must be relevant, selective and controlled.
-
 The goal is to improve the quality of transmitted context without wasting the context window.
 
 ### 11.2. Memory search
@@ -1034,13 +914,11 @@ It may contain:
 - Validity or uncertainty indicators.
 
 Originals are never modified to manufacture injected context.
-
 Information from an abandoned or old branch must be identified as such when that distinction matters.
 
 ### 11.5. Memory gaps
 
 If an old branch or tool result was deleted, the AI must not claim to retrieve it.
-
 A summary without an available original must not be presented as a verifiable quotation.
 
 Responses must distinguish:
@@ -1054,11 +932,8 @@ Responses must distinguish:
 ### 11.6. Context limits
 
 The recall engine must respect context budgets.
-
 Avoid unsolicited massive returns.
-
 Allow more details to be retrieved when necessary.
-
 Relevance and provenance guarantees take precedence over the raw quantity injected.
 
 ---
@@ -1067,23 +942,7 @@ Relevance and provenance guarantees take precedence over the raw quantity inject
 
 ### 12.1. Preserve the current architecture
 
-The extension already has local, remote and MCP tools, as well as a permission system.
-
-Do not rewrite them unnecessarily.
-
-Integrate memory into their existing operation.
-
-The current system includes capabilities for:
-
-- Reading and writing files.
-- Searching.
-- Exploring directories.
-- Executing commands.
-- Selecting text.
-- Remote HTTP access according to available tools.
-- MCP calls.
-
-Actual repository code is authoritative for exact names and interfaces.
+Memory must integrate with existing local, remote and MCP tools while preserving the permission system.
 
 ### 12.2. Tool traceability
 
@@ -1112,25 +971,19 @@ Preserve existing distinctions between:
 - Unknown or uncertain result.
 
 A denied permission must not be treated as a technical error.
-
 A missing user response must not artificially become a refusal.
-
 A tool that may have executed before an interruption must not be blindly rerun.
 
 ### 12.4. Permissions
 
 Retain existing permission modes and mechanisms.
-
 The memory level grants no new permissions over files, commands, network resources or tools.
-
 Memory of an old authorization is not current authorization.
-
 The memory system must respect existing protections and decisions.
 
 ### 12.5. Tool result enrichment
 
 Contextual enrichment intended for the AI is cross-cutting.
-
 It is not limited to the graphical interface.
 
 A result may provide:
@@ -1161,7 +1014,6 @@ This must not prevent normal tool execution or their use in the immediate conver
 ## 13. User interface
 
 The interface must remain consistent with the existing VS Code extension.
-
 Do not develop an external graphical application.
 
 ### 13.1. Memory configuration
@@ -1178,7 +1030,6 @@ Allow inspection and selection of:
 - Consequences of the selected level.
 
 Restricted is the default level.
-
 Retention commitments must be understandable before activation.
 
 ### 13.2. Transparency
@@ -1198,9 +1049,7 @@ Reliability must not be sold as a guarantee of infinite memory.
 ### 13.3. Archive management
 
 Provide browsing of sessions and branches with the storage information defined earlier.
-
 The developer must be able to identify old or large archives.
-
 They must be able to make targeted decisions without having to delete all memory.
 
 ### 13.4. Consolidation status
@@ -1236,9 +1085,7 @@ A request does not imply immediate application.
 ### 14.2. Consistency
 
 If a conversation, tool call, write or consolidation incompatible with the transition is underway, the change waits for a consistent point.
-
 The system may temporarily suspend new consolidation work to reach that point.
-
 It must not wait indefinitely for all future work to end.
 
 ### 14.3. Moving to a higher level
@@ -1276,25 +1123,19 @@ New requested level: Restricted
 ```
 
 In this case, highlighting options to free space is relevant.
-
 The recommendation must not become automatic deletion.
 
 ### 14.6. Deferred transition and recovery
 
 The request must be persisted.
-
 If VS Code stops before application, it must be resumable at the next activation.
-
 The active level changes only after consistent application.
-
 A failed transition must remain identifiable.
-
 The developer must know the actual state, rather than only the desired level.
 
 ### 14.7. Cancellation
 
 A request still pending may be cancelled.
-
 A transition already engaged in a critical operation must reach a consistent state before being considered finished or failed.
 
 ---
@@ -1328,15 +1169,12 @@ When an original source is deleted:
 ### 15.3. Physical references
 
 Shared physical content may be deleted only when no retained data references it anymore.
-
 Space reclamation must be consistent and verifiable.
 
 ### 15.4. Automatic deletion
 
 It is authorized only for levels and situations where it explicitly forms part of the accepted contract.
-
 No arbitrary deletion of exhaustive Universal history.
-
 Manual destructive actions must be preceded by an intelligible presentation of their consequences.
 
 ---
@@ -1346,11 +1184,8 @@ Manual destructive actions must be preceded by an intelligible presentation of t
 ### 16.1. Chosen architecture
 
 The memory engine belongs to the extension.
-
 It does not depend on a separately installed application.
-
 It does not require a permanent process.
-
 It does not require a system service.
 
 ### 16.2. Activation
@@ -1380,11 +1215,8 @@ These responsibilities must not cause perceptible extension freezes.
 ### 16.4. Shutdown
 
 When VS Code and the extension stop, memory processing stops.
-
 The system must be designed for this possibility, including abrupt shutdown.
-
 Do not promise consolidation after closure without specific infrastructure.
-
 That infrastructure is not requested in this phase.
 
 ---
@@ -1392,7 +1224,6 @@ That infrastructure is not requested in this phase.
 ## 17. Recommended software architecture
 
 The exact structure must be adapted to the existing repository.
-
 Do not reorganize already working modules without justification.
 
 Clearly separate responsibilities:
@@ -1473,7 +1304,6 @@ Responsible for connections with:
 - VS Code webviews and commands.
 
 These separations are logical. They do not require creating that many processes or as many structures as possible.
-
 Every abstraction must have a concrete responsibility.
 
 ---
@@ -1481,8 +1311,6 @@ Every abstraction must have a concrete responsibility.
 ## 18. Compatibility and migration of existing data
 
 The repository already has conversation functionality and persistence mechanisms.
-
-Examine actual code before any modification.
 
 Preserve:
 
@@ -1494,7 +1322,6 @@ Preserve:
 - MCP tools.
 - Model providers.
 - Existing error messages and structured results.
-- Unrelated changes present in the repository.
 
 If data migration is necessary:
 
@@ -1519,7 +1346,7 @@ Actually recorded relationships must be reliable and verifiable.
 
 ### 19.2. Integrity
 
-A retained original must not be modified by consolidation.
+Preserve the integrity of originals as defined in section 3.1.
 
 ### 19.3. Consistency
 
@@ -1531,7 +1358,7 @@ An interrupted operation must be identifiable and resumable when recovery is saf
 
 ### 19.5. Deduplication
 
-Physical sharing must not merge domain identities.
+Preserve the separation between domain identity and physical representation defined in section 7.3.
 
 ### 19.6. Retention
 
@@ -1558,13 +1385,9 @@ Memory must not be used to bypass a tool permission, user prohibition or access 
 ## 20. Implementation strategy
 
 The goal is coherent memory implementation within the current extension.
-
 Do not add a standalone service or artificially postpone the feature to prepare a future distributed architecture.
-
 Do not build a complete neurosymbolic AI in this phase.
-
 Do not settle for a fake memory system that merely saves a few summaries without relationships, provenance or branch management.
-
 The implementation must respect the model's guarantees.
 
 ### Mandatory
@@ -1610,162 +1433,90 @@ These possibilities must not justify premature complexity.
 
 ---
 
-## 21. Working instructions for Claude
-
-1. Examine the repository's actual architecture before modifying code.
-
-2. Identify existing components that can be reused.
-
-3. Preserve user changes unrelated to the requested work, particularly existing configuration and dependency changes.
-
-4. Work on the current branch without creating unrequested branches, commits, pushes or pull requests.
-
-5. Do not unnecessarily replace working components with a new artificial architecture.
-
-6. Do not impose a universal event model if properly linked domain objects satisfy the requirements.
-
-7. Do not create redundant objects or structures representing the same reality.
-
-8. Do not silently modify historical data.
-
-9. Do not invent missing data during migrations.
-
-10. Do not introduce a permanent service or additional application.
-
-11. Respect the existing permission system.
-
-12. Do not add permanent tests without an explicit request. Perform available compilation, formatting and consistency checks, stating precisely what was verified.
-
-13. Do not consider successful compilation sufficient proof of persistence reliability.
-
-14. Explicitly report technical limitations and guarantees not yet satisfied.
-
-15. Prefer a coherent, integrated implementation over a succession of fragmented, contradictory changes.
-
-16. Do not claim a feature is complete if its actual behavior has not been verified.
-
-17. Document technical decisions affecting data durability.
-
----
-
-## 22. Functional validation criteria
+## 21. Functional validation criteria
 
 The architecture will be considered coherent if it can satisfy, in particular, the following scenarios.
 
 ### Scenario A — Multiple tools
 
 One user request triggers three distinct calls.
-
 Each call has its own UUIDv7.
-
 Every result resolves to its exact call.
-
 The initial request and any final response remain linked to the relevant operations.
 
 ### Scenario B — Revised branch
 
 The user edits an old request.
-
 A new conversation path is created.
-
 The old path is not rewritten.
-
 Common objects are shared rather than copied unnecessarily.
 
 ### Scenario C — Enrichment
 
 A message has a category and an inferred emotion.
-
 The message content remains unchanged.
-
 New information allows a second emotion to be added or the first corrected.
-
 The history of this evolution remains traceable.
 
 ### Scenario D — Consolidation in progress
 
 The AI requests a memory while its enrichment is still being processed.
-
 The system immediately returns the original and already committed enrichments.
-
 No wait for consolidation is imposed.
 
 ### Scenario E — New contradiction
 
 An old rule is contradicted by a later statement.
-
 Only affected knowledge is reexamined.
-
 The old rule does not silently disappear from history.
 
 ### Scenario F — Restricted
 
 An old branch was purged according to the accepted level.
-
 The system does not claim it can restore it.
-
 Important retained invariants remain usable, with provenance indicated when available.
 
 ### Scenario G — Universal
 
 The same file is read many times in different versions.
-
 Each observation remains identifiable.
-
 Retained content can be reconstructed completely.
-
 Physical storage avoids unnecessary duplication as much as possible.
 
 ### Scenario H — Level change
 
 A transition is requested during an operation.
-
 The active level remains identifiable.
-
 The transition waits for a consistent state.
-
 The change is applied or reported as impossible, without a partially committed state.
 
 ### Scenario I — Disk nearly full
 
 The system detects low free space.
-
 It informs the developer.
-
 It suggests, in particular, old sessions, large data and unavailable paths.
-
 It estimates reclaimable space.
-
 It does not arbitrarily destroy protected archives.
 
 ### Scenario J — Abrupt shutdown
 
 VS Code stops during consolidation.
-
 Already committed data remains usable.
-
 Incomplete work is identifiable.
-
 Recovery causes neither corruption nor logical duplication.
 
 ### Scenario K — Session deletion
 
 The developer deletes an old session.
-
 Dependencies are examined.
-
 Shared blocks still in use are retained.
-
 Session-specific data is deleted according to the stated guarantees.
-
 Remaining knowledge does not present fictitious provenance.
 
 ### Scenario L — Cross-session recall
 
 An old global rule applies to a new request in another session.
-
 The system can retrieve it without injecting all old conversations.
-
 Its scope and status remain verifiable.
 
 ---
@@ -1777,11 +1528,7 @@ BezotCorp AI must have memory structured around a central principle:
 **Original data constitutes experience; enrichments build knowledge; relationships, timing and ordering make provenance retrievable.**
 
 The four memory levels allow the developer to choose the tradeoff between retention, enrichment and disk usage that suits them.
-
 Consolidation must be incremental, lightweight and available during conversations.
-
 Recall must be selective, traceable and honest about the limits of what was actually retained.
-
 Everything must operate directly within the VS Code extension without depending on a standalone application.
-
 The goal is more than storing discussions: it is to build durable, extensible, usable memory infrastructure capable of supporting more advanced reasoning later while respecting the developer's resources, permissions and decisions.
