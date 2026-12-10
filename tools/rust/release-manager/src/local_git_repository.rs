@@ -1,10 +1,8 @@
-use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::commit::Commit;
 use crate::file_change::FileChange;
-use crate::github_repository;
 use crate::{Result, invalid};
 
 #[derive(Debug)]
@@ -33,33 +31,11 @@ impl LocalGitRepository {
         Self::open(Path::new("."))
     }
 
-    pub(crate) fn current_for_github(source: &str) -> Option<Self> {
-        let repository = Self::current().ok()?;
-
-        if repository.matches_github(source).unwrap_or(false) {
-            Some(repository)
-        } else {
-            None
-        }
-    }
-
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
 
-    pub(crate) fn matches_github(&self, source: &str) -> Result<bool> {
-        let expected = github_repository::identity(source)?;
-
-        if let Ok(actual) = env::var("GITHUB_REPOSITORY") {
-            let action_source = format!("https://github.com/{actual}.git",);
-
-            if github_repository::identity(&action_source)
-                .is_ok_and(|identity| identity == expected)
-            {
-                return Ok(true);
-            }
-        }
-
+    pub(crate) fn origin_url(&self) -> Result<Option<String>> {
         let output = Command::new("git")
             .arg("-C")
             .arg(&self.root)
@@ -67,12 +43,24 @@ impl LocalGitRepository {
             .output()?;
 
         if !output.status.success() {
-            return Ok(false);
+            return Ok(None);
         }
 
-        let remote = String::from_utf8(output.stdout)?;
+        let url = String::from_utf8(output.stdout)?.trim().to_owned();
 
-        Ok(github_repository::identity(remote.trim()).is_ok_and(|identity| identity == expected))
+        if url.is_empty() {
+            return Ok(None);
+        }
+
+        Ok(Some(url))
+    }
+
+    pub(crate) fn resolve_origin_revision(&self, revision: &str) -> Result<String> {
+        let Some(branch) = revision.strip_prefix("refs/heads/") else {
+            return self.resolve_revision(revision);
+        };
+
+        self.resolve_revision(&format!("refs/remotes/origin/{branch}",))
     }
 
     pub(crate) fn resolve_revision(&self, revision: &str) -> Result<String> {

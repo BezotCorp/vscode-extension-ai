@@ -6,7 +6,7 @@ mod discovery;
 mod failure_mode;
 mod file_change;
 mod git_repository;
-mod github_repository;
+mod github_provider;
 mod local_git_repository;
 mod manifest;
 mod preparer;
@@ -15,6 +15,9 @@ mod release_unit;
 mod release_unit_history;
 mod release_unit_kind;
 mod relevant_change;
+mod remote_comparison;
+mod remote_provider;
+mod remote_repository;
 mod repository_backend;
 mod version_bump;
 

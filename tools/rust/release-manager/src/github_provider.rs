@@ -7,34 +7,60 @@ use serde_json::Value;
 
 use crate::commit::Commit;
 use crate::file_change::FileChange;
+use crate::remote_comparison::RemoteComparison;
 use crate::{Result, invalid};
 
-#[derive(Debug)]
-pub(crate) struct GitHubRepository {
+pub(crate) struct GitHubProvider {
     owner: String,
     repository: String,
 }
 
-impl GitHubRepository {
+impl GitHubProvider {
+    pub(crate) fn supports(source: &str) -> bool {
+        identity(source).is_ok()
+    }
+
     pub(crate) fn open(source: &str) -> Result<Self> {
         let (owner, repository) = identity(source)?;
 
         Ok(Self { owner, repository })
     }
 
-    pub(crate) fn same_repository(left: &str, right: &str) -> bool {
+    pub(crate) fn same_source(left: &str, right: &str) -> bool {
         match (identity(left), identity(right)) {
             (Ok(left), Ok(right)) => left == right,
+
             _ => false,
         }
+    }
+
+    pub(crate) fn local_revision_hint(&self, revision: &str) -> Option<String> {
+        let repository = env::var("GITHUB_REPOSITORY").ok()?;
+
+        let source = format!("https://github.com/{repository}.git",);
+
+        if !self.matches_source(&source) {
+            return None;
+        }
+
+        let github_ref = env::var("GITHUB_REF").ok()?;
+
+        if normalize_revision(&github_ref) != normalize_revision(revision) {
+            return None;
+        }
+
+        env::var("GITHUB_SHA").ok()
+    }
+
+    pub(crate) fn matches_source(&self, source: &str) -> bool {
+        identity(source)
+            .is_ok_and(|identity| identity == (self.owner.clone(), self.repository.clone()))
     }
 
     pub(crate) fn resolve_revision(&self, revision: &str) -> Result<String> {
         let revision = normalize_revision(revision);
 
-        let path = format!("/commits/{}", encode_component(revision),);
-
-        let document = self.json(&path)?;
+        let document = self.json(&format!("/commits/{}", encode_component(revision),))?;
 
         document
             .get("sha")
@@ -46,7 +72,7 @@ impl GitHubRepository {
     }
 
     pub(crate) fn head_files(&self, revision: &str) -> Result<Vec<PathBuf>> {
-        let commit = self.commit_document(revision, 1, 1)?;
+        let commit = self.json(&format!("/commits/{}", encode_component(revision),))?;
 
         let tree = commit
             .get("commit")
@@ -83,6 +109,7 @@ impl GitHubRepository {
 
     pub(crate) fn history_revisions(&self, revision: &str) -> Result<Vec<String>> {
         let mut revisions = Vec::new();
+
         let mut page = 1usize;
 
         loop {
@@ -118,25 +145,57 @@ impl GitHubRepository {
         Ok(revisions)
     }
 
-    pub(crate) fn comparison_revisions(&self, base: &str, target: &str) -> Result<Vec<String>> {
+    pub(crate) fn comparison(&self, base: &str, target: &str) -> Result<RemoteComparison> {
         let mut revisions = Vec::new();
+
         let mut page = 1usize;
+
+        let mut base_revision = None;
+        let mut target_revision = None;
 
         loop {
             let document = self.json(&format!(
                 "/compare/{}...{}?per_page=100&page={page}",
-                encode_component(base),
-                encode_component(target),
+                encode_component(normalize_revision(base),),
+                encode_component(normalize_revision(target),),
             ))?;
+
+            if page == 1 {
+                let status = document
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid("GitHub comparison response has no status"))?;
+
+                if !matches!(status, "ahead" | "identical") {
+                    return Err(invalid(format!(
+                        "Remote base is not an ancestor of target: comparison status is {status}",
+                    ))
+                    .into());
+                }
+
+                base_revision = Some(
+                    document
+                        .get("merge_base_commit")
+                        .and_then(|value| value.get("sha"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| invalid("GitHub comparison has no merge base SHA"))?
+                        .to_owned(),
+                );
+
+                target_revision = Some(
+                    document
+                        .get("head_commit")
+                        .and_then(|value| value.get("sha"))
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| invalid("GitHub comparison has no target SHA"))?
+                        .to_owned(),
+                );
+            }
 
             let commits = document
                 .get("commits")
                 .and_then(Value::as_array)
                 .ok_or_else(|| invalid("GitHub comparison response has no commits"))?;
-
-            if commits.is_empty() {
-                break;
-            }
 
             for commit in commits {
                 let sha = commit
@@ -154,16 +213,31 @@ impl GitHubRepository {
             page += 1;
         }
 
-        revisions.reverse();
-        revisions.push(base.to_owned());
+        let base_revision =
+            base_revision.ok_or_else(|| invalid("GitHub comparison did not resolve base"))?;
 
-        Ok(revisions)
+        let target_revision =
+            target_revision.ok_or_else(|| invalid("GitHub comparison did not resolve target"))?;
+
+        // GitHub fournit les commits du plus ancien
+        // au plus récent.
+        revisions.reverse();
+
+        // L'analyzer attend de rencontrer la base
+        // pour arrêter son parcours.
+        revisions.push(base_revision.clone());
+
+        Ok(RemoteComparison::new(
+            base_revision,
+            target_revision,
+            revisions,
+        ))
     }
 
     pub(crate) fn show_file_at(&self, revision: &str, path: &Path) -> Result<Option<String>> {
         let path = format!(
             "/contents/{}?ref={}",
-            encode_path(&path.to_string_lossy()),
+            encode_path(&path.to_string_lossy(),),
             encode_component(revision),
         );
 
@@ -211,25 +285,6 @@ impl GitHubRepository {
         };
 
         Ok(Commit::new(sha, parents, subject, body, changes))
-    }
-
-    pub(crate) fn is_ancestor(&self, ancestor: &str, descendant: &str) -> Result<bool> {
-        if ancestor == descendant {
-            return Ok(true);
-        }
-
-        let document = self.json(&format!(
-            "/compare/{}...{}?per_page=1",
-            encode_component(ancestor),
-            encode_component(descendant),
-        ))?;
-
-        let status = document
-            .get("status")
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid("GitHub comparison response has no status"))?;
-
-        Ok(matches!(status, "ahead" | "identical"))
     }
 
     fn commit_changes(&self, revision: &str, first: &Value) -> Result<Vec<FileChange>> {
@@ -290,7 +345,7 @@ impl GitHubRepository {
             "--show-error",
             "--location",
             "--header",
-            &format!("Accept: {accept}"),
+            &format!("Accept: {accept}",),
             "--header",
             "X-GitHub-Api-Version: 2022-11-28",
             "--header",
@@ -350,14 +405,23 @@ impl GitHubRepository {
 }
 
 pub(crate) fn identity(source: &str) -> Result<(String, String)> {
+    let source = source
+        .strip_prefix("https://")
+        .or_else(|| source.strip_prefix("http://"))
+        .unwrap_or(source);
+
+    let source = source.strip_prefix("ssh://git@").unwrap_or(source);
+
+    let source = source
+        .strip_prefix("git@github.com:")
+        .map(|path| format!("github.com/{path}",))
+        .unwrap_or_else(|| source.to_owned());
+
+    let source = source.split('@').next_back().unwrap_or(&source);
+
     let path = source
-        .strip_prefix("https://github.com/")
-        .or_else(|| source.strip_prefix("http://github.com/"))
-        .or_else(|| source.strip_prefix("git://github.com/"))
-        .or_else(|| source.strip_prefix("ssh://git@github.com/"))
-        .or_else(|| source.strip_prefix("git@github.com:"))
-        .or_else(|| source.strip_prefix("github.com/"))
-        .ok_or_else(|| invalid(format!("Unsupported remote repository source: {source}",)))?;
+        .strip_prefix("github.com/")
+        .ok_or_else(|| invalid(format!("Unsupported GitHub source: {source}",)))?;
 
     let path = path.trim_end_matches('/').trim_end_matches(".git");
 
@@ -457,7 +521,9 @@ fn encode(value: &str, preserve_slash: bool) -> String {
             output.push(byte as char);
         } else {
             output.push('%');
+
             output.push(HEX[(byte >> 4) as usize] as char);
+
             output.push(HEX[(byte & 0x0f) as usize] as char);
         }
     }

@@ -4,11 +4,11 @@ use crate::Result;
 use crate::commit::Commit;
 use crate::repository_backend::RepositoryBackend;
 
-#[derive(Debug)]
 pub(crate) struct GitRepository {
     backend: RepositoryBackend,
     revision: String,
     base_revision: Option<String>,
+    comparison_revisions: Option<Vec<String>>,
 }
 
 impl GitRepository {
@@ -19,6 +19,7 @@ impl GitRepository {
             backend,
             revision,
             base_revision: None,
+            comparison_revisions: None,
         })
     }
 
@@ -28,13 +29,14 @@ impl GitRepository {
         base_source: &str,
         base_revision: &str,
     ) -> Result<Self> {
-        let (backend, revision, base_revision) =
+        let (backend, revision, base_revision, comparison_revisions) =
             RepositoryBackend::open_comparison(source, revision, base_source, base_revision)?;
 
         Ok(Self {
             backend,
             revision,
             base_revision: Some(base_revision),
+            comparison_revisions,
         })
     }
 
@@ -55,6 +57,10 @@ impl GitRepository {
     }
 
     pub(crate) fn history_revisions(&self) -> Result<Vec<String>> {
+        if let Some(revisions) = &self.comparison_revisions {
+            return Ok(revisions.clone());
+        }
+
         match self.base_revision() {
             Some(base) => self.backend.comparison_revisions(base, self.revision()),
 
