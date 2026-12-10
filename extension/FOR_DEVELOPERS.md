@@ -12,13 +12,13 @@ Development requires:
 - Node.js
 - pnpm
 
-Install the dependencies with:
+From the workspace root, install the dependencies with:
 
     pnpm install
 
 Compile the extension with:
 
-    pnpm compile
+    pnpm --filter bezotcorp-ai run compile
 
 Open the repository in Visual Studio Code and launch the included Extension Development Host configuration to run the development version of the extension.
 
@@ -26,7 +26,7 @@ Open the repository in Visual Studio Code and launch the included Extension Deve
 
 BezotCorp AI is a TypeScript VS Code extension.
 
-The main runtime code is located under `src/`.
+The main runtime code is located under `src/`, relative to the extension directory.
 
 Important areas include:
 
@@ -48,11 +48,67 @@ To see remaining implementation and validation work:
 
 [View the current TODO →](docs/en/todo.md)
 
+## Tests
+
+### Unit Tests
+
+Unit tests are kept close to the code they cover, inside a `tests/` subdirectory of the corresponding module.
+
+Example:
+
+```text
+src/
+  permissions/
+    protected_resources.ts
+    tests/
+      protected_resources.test.ts
+```
+
+Use `*.test.ts` for unit test files.
+
+### Integration Tests
+
+Integration tests that exercise interactions between multiple modules are stored under the extension-level `tests/integration/` directory.
+
+Example:
+
+```text
+tests/
+  integration/
+    permissions_and_tools.test.ts
+```
+
+### End-to-End Tests
+
+End-to-end tests that exercise complete application workflows are stored under `tests/e2e/`.
+
+Example:
+
+```text
+tests/
+  e2e/
+    conversation_tool_flow.test.ts
+```
+
+### Performance Tests
+
+Performance tests are stored under `tests/performance/`.
+
+Example:
+
+```text
+tests/
+  performance/
+    search_text.performance.test.ts
+```
+
+Performance tests are kept separate from normal unit and integration test runs unless explicitly included.
+
 ## Contributing
 
 To contribute changes to BezotCorp AI:
 
-[Read the contribution guidelines →](CONTRIBUTING.md)
+[Read the contribution guidelines →](../CONTRIBUTING.md)
 
 ## Product Documentation
 

@@ -33,9 +33,9 @@ Les conversations peuvent être créées, renommées, archivées, restaurées, p
 
 Les permissions distinguent les outils et les ressources, avec des règles `allow`, `ask` et `deny`. Le refus explicite d'une opération ne peut pas être contourné en empruntant un autre outil pendant la même génération. Les opérations critiques demandent toujours une confirmation appropriée.
 
-## Indexation du Standardizer
+## Architecture des index
 
-Le système d'indexation du Standardizer est un sujet architectural distinct : son contrat est documenté dans [Guichet unique et index](indexing.md). Le [README du Standardizer](../../tools/rust/standardizer/README.md) décrit quant à lui l'implémentation Rust actuelle, qui doit être confrontée à ce contrat.
+Le [contrat architectural des index](../../../docs/indexing/fr/indexing.md) est conservé dans la documentation du workspace.
 
 ## Ce que cette page ne remplace pas
 

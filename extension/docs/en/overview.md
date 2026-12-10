@@ -33,9 +33,9 @@ Conversations can be created, renamed, archived, restored, trashed and deleted. 
 
 Permissions distinguish tools and resources, using `allow`, `ask` and `deny` rules. An explicit refusal cannot be bypassed by using another tool during the same generation. Critical operations always require appropriate confirmation.
 
-## Standardizer indexing
+## Index architecture
 
-The Standardizer indexing system is a separate architectural topic: its contract is documented in [Single entry point and indexes](indexing.md). The [Standardizer README](../../tools/rust/standardizer/README.md) describes the current Rust implementation, which must be assessed against that contract.
+The separate [index architecture contract](../../../docs/indexing/en/indexing.md) is maintained in the workspace documentation.
 
 ## What this page does not replace
 

@@ -1,6 +1,6 @@
 # Architecture — Single entry point for indexes
 
-[Documentation](../docs_index.md) · [Français](../fr/indexing.md)
+[Documentation](../README.md) · [Français](../fr/indexing.md)
 
 > **Status: architecture contract.** This document defines expected responsibilities and invariants independently of the Rust code's state. It does not automatically describe every behavior of the current implementation.
 >
@@ -134,4 +134,4 @@ Distinguish what the code really does: **only** the explicit `init` and `adopt` 
 - **Normal operation:** a registered index whose file is missing is an **error**. An index file that exists but is unknown to the `GlobalIndex` is **never recreated**. A system without `.lock` (adoption pending) stays readable but **writes are refused**.
 - **Limits:** the system depends on neither Git nor the network: the state is deduced from the folder's own files only. A `.lock` deleted while `global_index.ron` remains is therefore indistinguishable from a system to adopt; a fully emptied folder is indistinguishable from a virgin location. Versioning `.lock` is an ordinary Git operation left to the user.
 
-Additional reference: the [Standardizer README](../../tools/rust/standardizer/README.md), which describes current formats and behavior.
+Original implementation reference: the former Standardizer README.

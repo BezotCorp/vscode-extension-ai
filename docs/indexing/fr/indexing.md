@@ -1,6 +1,6 @@
 # Architecture — Guichet unique des index
 
-[Documentation](../docs_index.md) · [English](../en/indexing.md)
+[Documentation](../README.md) · [English](../en/indexing.md)
 
 > **Statut : contrat d'architecture.** Ce document fixe les responsabilités et les invariants attendus, indépendamment de l'état du code Rust. Il ne décrit pas automatiquement chaque comportement de l'implémentation actuelle.
 >
@@ -134,4 +134,4 @@ Distinguer ce que fait réellement le code : **seules** les commandes explicites
 - **Fonctionnement normal :** un index enregistré dont le fichier manque est une **erreur**. Un fichier d'index présent mais absent du `GlobalIndex` n'est **jamais recréé**. Un système sans `.lock` (adoption en attente) reste lisible mais **les écritures sont refusées**.
 - **Limites :** le système ne dépend ni de Git ni du réseau : l'état se déduit des seuls fichiers du dossier. Un `.lock` supprimé alors que `global_index.ron` subsiste est donc indiscernable d'un système à adopter ; un dossier entièrement vidé est indiscernable d'un emplacement vierge. Le versionnement du `.lock` est une opération Git ordinaire, laissée à l'utilisateur.
 
-Référence complémentaire : [README du Standardizer](../../tools/rust/standardizer/README.md), qui décrit les formats et le fonctionnement actuel.
+Référence à l'implémentation d'origine : l'ancien README du Standardizer.
