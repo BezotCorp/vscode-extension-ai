@@ -169,9 +169,14 @@ impl Cli {
     fn prepare(&self) -> Result<()> {
         let repository = GitRepository::open(self.repository(), self.revision())?;
 
+        let workspace_root = repository
+            .workspace_root()
+            .ok_or_else(|| invalid("prepare requires a local repository workspace"))?
+            .to_path_buf();
+
         let plan = ReleaseAnalyzer::new(repository)?.analyze()?;
 
-        ReleasePreparer::new(plan).prepare()
+        ReleasePreparer::new(plan, workspace_root).prepare()
     }
 }
 

@@ -6,6 +6,8 @@ mod discovery;
 mod failure_mode;
 mod file_change;
 mod git_repository;
+mod github_repository;
+mod local_git_repository;
 mod manifest;
 mod preparer;
 mod release_plan;
@@ -13,6 +15,7 @@ mod release_unit;
 mod release_unit_history;
 mod release_unit_kind;
 mod relevant_change;
+mod repository_backend;
 mod version_bump;
 
 use std::{error::Error, io, process, result};

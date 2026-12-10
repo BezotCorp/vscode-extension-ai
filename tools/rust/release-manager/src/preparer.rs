@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 
 use semver::Version;
 
@@ -10,11 +11,15 @@ use crate::version_bump::VersionBump;
 
 pub(crate) struct ReleasePreparer {
     plan: ReleasePlan,
+    workspace_root: PathBuf,
 }
 
 impl ReleasePreparer {
-    pub(crate) fn new(plan: ReleasePlan) -> Self {
-        Self { plan }
+    pub(crate) fn new(plan: ReleasePlan, workspace_root: PathBuf) -> Self {
+        Self {
+            plan,
+            workspace_root,
+        }
     }
 
     pub(crate) fn prepare(&self) -> Result<()> {
@@ -39,8 +44,10 @@ impl ReleasePreparer {
             .bump()
             .next_version(history.unit().current_version());
 
+        let manifest_path = self.workspace_root.join(history.unit().manifest());
+
         manifest::update_version(
-            history.unit().manifest(),
+            &manifest_path,
             history.unit().kind(),
             history.unit().current_version(),
             &next,
@@ -59,7 +66,10 @@ impl ReleasePreparer {
     }
 
     fn update_changelog(&self, history: &ReleaseUnitHistory, version: &Version) -> Result<()> {
-        let path = history.unit().root().join("CHANGELOG.md");
+        let path = self
+            .workspace_root
+            .join(history.unit().root())
+            .join("CHANGELOG.md");
 
         let entry = changelog_entry(history, version);
 
