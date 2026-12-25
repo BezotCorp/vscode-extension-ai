@@ -4,38 +4,10 @@
 
 Ce document suit uniquement le travail encore ouvert.
 
-## Validation en exécution
-
-- Exécuter l'extension dans l'hôte de développement d'extensions de VS Code.
-- Valider les historiques de conversation contenant des appels et résultats d'outils.
-- Valider chaque boîte de dialogue de permissions et le gestionnaire de permissions.
-- Valider le comportement des ressources protégées.
-- Valider la confirmation des opérations critiques.
-- Valider les outils de fichiers singuliers et pluriels.
-- Valider les outils Git, notamment fetch, pull et push avec de véritables identifiants.
-- Valider le cycle de vie MCP.
-- Valider le rechargement des conversations.
-- Valider l'archivage, la corbeille, la restauration, la suppression définitive et le vidage de la conversation active.
-- Valider le comportement du système de fichiers dans un espace de travail à plusieurs racines.
-
-## Validation des modifications de fichiers
-
-- Valider `update_file` dans l'hôte de développement d'extensions.
-- Valider la disponibilité de `node:sqlite` dans l'environnement d'exécution de VS Code.
-- Provoquer et vérifier un conflit de contenu concurrent.
-- Provoquer et vérifier la récupération d'une écriture interrompue.
-- Provoquer et vérifier un échec de restauration de l'intégrité.
-
-## Validation des plateformes
-
-- Valider la gestion des chemins sous Windows.
-- Valider le comportement de Git sous Windows.
-- Valider la gestion des lettres de lecteur et des motifs glob sous Windows.
-
 ## Types d'espaces de travail non pris en charge
 
-- Ajouter la prise en charge des espaces de travail distants.
-- Ajouter la prise en charge des espaces de travail virtuels.
+- Permettre l'utilisation de l'extension et de ses outils dans les environnements de développement distants.
+- Permettre l'utilisation de l'extension dans les espaces de travail sans accès direct aux fichiers sur disque.
 
 ## Backend personnalisé
 
@@ -43,11 +15,8 @@ Ce document suit uniquement le travail encore ouvert.
 
 ## Architecture de persistance
 
-- Introduire un domaine de persistance explicite pour l'état durable de l'application.
-- Séparer la logique métier des conversations des préoccupations de persistance, notamment `chat.json`, les versions de format, les migrations, les écritures atomiques et les sauvegardes des données illisibles.
-- Examiner la persistance des permissions et séparer les règles des mécanismes de stockage VS Code lorsque c'est pertinent.
-- Examiner la responsabilité des politiques de persistance, notamment les limites de compactage des résultats d'outils stockés.
-- Garder les modèles métier indépendants des mécanismes de persistance lorsque c'est possible.
+- Séparer la logique métier des mécanismes de persistance.
+- Migrer la persistance existante des conversations et des permissions vers la nouvelle architecture.
 
 ## Mémoire persistante
 

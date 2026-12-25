@@ -16,7 +16,7 @@ There is no arbitrary shell or generic command execution tool.
 
 ## AI Providers
 
-The provider abstraction currently supports Ollama, custom backends and future BezotCorp backend integration.
+The provider abstraction currently supports Ollama and custom backends. BezotCorp backend integration remains to be implemented.
 
 Ollama supports the current tool-calling workflow.
 
@@ -56,8 +56,6 @@ Context discovery uses:
 Built-in tools are registered explicitly.
 
 A tool unavailable because of workspace trust, autonomy mode or a stored denial is not exposed as usable to the model.
-
-There is no generic shell tool.
 
 ### Low-Level Operations and Composed Tools
 
@@ -111,6 +109,15 @@ Deletion:
 - `delete_files`
 
 Plural tools delegate to their singular counterpart so permission and safety semantics stay identical.
+
+### Development Tools
+
+- `check_code`: code validation.
+- `format_code`: code formatting.
+- `test_code`: test execution.
+- `install_repository_hooks`: repository hook installation.
+
+These tools are registered in the tool registry and subject to the central permission system.
 
 ## File Update Safety
 

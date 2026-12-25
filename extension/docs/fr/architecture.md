@@ -16,7 +16,7 @@ Il n'existe aucun outil d'exécution arbitraire de shell ou de commande généri
 
 ## Fournisseurs IA
 
-L'abstraction des fournisseurs prend actuellement en charge Ollama, les backends personnalisés et une future intégration au backend BezotCorp.
+L'abstraction des fournisseurs prend actuellement en charge Ollama et les backends personnalisés. L'intégration au backend BezotCorp reste à implémenter.
 
 Ollama prend en charge le fonctionnement actuel des appels d'outils.
 
@@ -56,8 +56,6 @@ Cette découverte utilise :
 Les outils intégrés sont enregistrés explicitement.
 
 Un outil indisponible en raison de la confiance accordée à l'espace de travail, du mode d'autonomie ou d'un refus mémorisé n'est pas présenté au modèle comme utilisable.
-
-Il n'existe aucun outil de shell générique.
 
 ### Opérations élémentaires et outils composés
 
@@ -111,6 +109,15 @@ Suppression :
 - `delete_files`
 
 Les outils pluriels délèguent à leur équivalent singulier afin de conserver des règles de permissions et de sécurité identiques.
+
+### Outils de développement
+
+- `check_code` : vérification du code.
+- `format_code` : formatage du code.
+- `test_code` : exécution des tests.
+- `install_repository_hooks` : installation des hooks du dépôt.
+
+Ces outils sont intégrés au registre des outils et soumis au système central de permissions.
 
 ## Sécurité des modifications de fichiers
 
