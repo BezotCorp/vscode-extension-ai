@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-standardizer_release() {
-  local url="https://api.github.com/repos/BezotCorp/standardizer/releases/latest"
+tool_release() {
+  local url="https://api.github.com/repos/BezotCorp/$TOOL/releases/latest"
   local -a arguments=(
     --fail
     --silent
@@ -18,7 +18,7 @@ standardizer_release() {
   curl "${arguments[@]}" "$url"
 }
 
-standardizer_target() {
+tool_target() {
   case "$1/$2" in
     Linux/X64) printf '%s\n' "x86_64-unknown-linux-gnu" ;;
     Linux/ARM64) printf '%s\n' "aarch64-unknown-linux-gnu" ;;
@@ -33,27 +33,27 @@ standardizer_target() {
   esac
 }
 
-standardizer_asset() {
+tool_asset() {
   local release="$1"
   local target="$2"
 
-  jq -ce --arg name "standardizer-$target.tar.gz" '
+  jq -ce --arg name "$TOOL-$target.tar.gz" '
     [.assets[] | select(.name == $name)]
     | if length <= 1 then . else error("Duplicate release assets") end
   ' <<< "$release"
 }
 
-standardizer_version_matches() {
+tool_version_matches() {
   local executable="$1"
   local expected="$2"
   local output
 
   output=$("$executable" --version) || return 1
 
-  [ "$output" = "standardizer ${expected#v}" ]
+  [ "$output" = "$TOOL ${expected#v}" ]
 }
 
-standardizer_install_asset() (
+tool_install_asset() (
   set -euo pipefail
 
   local asset="$1"
@@ -72,7 +72,7 @@ standardizer_install_asset() (
   url=$(jq -er '.[0].browser_download_url' <<< "$asset")
 
   case "$url" in
-    https://github.com/BezotCorp/standardizer/releases/download/*) ;;
+    https://github.com/BezotCorp/"$TOOL"/releases/download/*) ;;
     *)
       printf 'Unexpected release asset URL.\n' >&2
       exit 1
@@ -91,35 +91,35 @@ standardizer_install_asset() (
 
   curl --fail --silent --show-error --location --retry 3 \
     "$url" \
-    --output "$directory/standardizer.tar.gz"
+    --output "$directory/tool.tar.gz"
 
   if command -v sha256sum >/dev/null 2>&1; then
-    checksum=$(sha256sum "$directory/standardizer.tar.gz")
+    checksum=$(sha256sum "$directory/tool.tar.gz")
   elif command -v shasum >/dev/null 2>&1; then
-    checksum=$(shasum -a 256 "$directory/standardizer.tar.gz")
+    checksum=$(shasum -a 256 "$directory/tool.tar.gz")
   else
     printf 'No SHA-256 verification tool available.\n' >&2
     exit 1
   fi
 
   if [ "${checksum%% *}" != "${digest#sha256:}" ]; then
-    printf 'Standardizer archive checksum mismatch.\n' >&2
+    printf 'Tool archive checksum mismatch.\n' >&2
     exit 1
   fi
 
-  tar -xzf "$directory/standardizer.tar.gz" \
+  tar -xzf "$directory/tool.tar.gz" \
     -C "$directory" "./$executable"
 
   chmod +x "$directory/$executable"
 
-  if ! standardizer_version_matches "$directory/$executable" "$version"; then
-    printf 'Unexpected Standardizer binary version.\n' >&2
+  if ! tool_version_matches "$directory/$executable" "$version"; then
+    printf 'Unexpected tool binary version.\n' >&2
     exit 1
   fi
 
   mkdir -p "$destination"
 
-  staged=$(mktemp "$destination/.standardizer.XXXXXXXX")
+  staged=$(mktemp "$destination/.tool.XXXXXXXX")
 
   cp "$directory/$executable" "$staged"
   chmod +x "$staged"

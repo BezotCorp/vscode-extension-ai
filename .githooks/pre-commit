@@ -8,9 +8,8 @@ root=$(git rev-parse --show-toplevel) || {
 
 cd "$root"
 
-export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
-
 if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
+  export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
   ./scripts/local/install-standardizer.sh
 fi
 

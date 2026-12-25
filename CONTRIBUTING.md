@@ -10,7 +10,7 @@ Avoid unrelated modifications in the same contribution.
 
 ## Conformity
 
-The pre-commit hook runs `cargo run --release --quiet --locked --package standardizer -- fix`.
+The pre-commit hook runs `standardizer fix`.
 The standardizer selects all tracked regular files whose working copy matches the index
 at startup. Files with unstaged changes are excluded entirely, including partially staged
 files. Untracked files, symlinks, submodules and deleted working copies are excluded.
@@ -19,7 +19,7 @@ Unresolved conflicts stop the run.
 `fix` applies available corrections to the real files and stages changed candidates only
 when all tools succeed. If a tool fails, corrections remain in the working tree without
 being staged. `check` verifies the same candidates without changing files or the index;
-CI uses this mode. Run it with `cargo run --locked --package standardizer -- check`.
+CI uses this mode. Run it with `standardizer check`.
 
 Rust files use rustfmt directly, with the package edition from Cargo metadata and module
 traversal disabled to preserve the selection. Biome receives candidate paths directly;
