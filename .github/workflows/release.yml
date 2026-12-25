@@ -118,6 +118,12 @@ jobs:
           cache: true
           require-lockfile: true
 
+      - name: Install Standardizer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/github/install-standardizer.sh
+
       - name: Download platform states
         uses: actions/download-artifact@v8
         with:

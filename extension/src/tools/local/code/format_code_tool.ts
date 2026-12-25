@@ -551,7 +551,9 @@ function readPaths(input: unknown): string[] | undefined {
 function containsPath(parent: string, child: string): boolean {
   const relative = path.relative(path.normalize(parent), path.normalize(child));
 
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return (
+    relative === '' || (!(relative === '..' || relative.startsWith(`..${path.sep}`)) && !path.isAbsolute(relative))
+  );
 }
 
 function displayExecutionScope(packageRoot: string, workspaceRoot: string): string {

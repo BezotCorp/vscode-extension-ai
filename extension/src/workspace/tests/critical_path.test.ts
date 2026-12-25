@@ -64,6 +64,12 @@ describe('describeCriticalPath', () => {
       expect(describeCriticalPath(resolved('/etc/passwd'))).toBe('a system location');
       expect(describeCriticalPath(resolved('/usr/bin/env'))).toBe('a system location');
     }
+
+    if (process.platform === 'darwin') {
+      expect(describeCriticalPath(resolved('/private/etc/hosts'))).toBe('a system location');
+      expect(describeCriticalPath(resolved('/usr/bin/env'))).toBe('a system location');
+      expect(describeCriticalPath(resolved('/System/Library'))).toBe('a system location');
+    }
   });
 
   it('is not critical elsewhere', () => {

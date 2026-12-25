@@ -14,7 +14,7 @@ module.exports = {
       '@semantic-release/exec',
       {
         prepareCmd:
-          'set -e; for file in *.vsix; do case "$file" in *@linux-x64.vsix) target=linux-x64 ;; *@win32-x64.vsix) target=win32-x64 ;; *@*.vsix) echo "Unexpected VSIX target: $file" >&2; exit 1 ;; *) target=universal ;; esac; pnpm exec vsce publish --oidc --skip-duplicate --packagePath "$file"; if [ "$target" = universal ]; then pnpm exec ovsx publish "$file" --trusted-publishing --skip-duplicate; else pnpm exec ovsx publish "$file" --target "$target" --trusted-publishing --skip-duplicate; fi; done',
+          'set -e; for file in *.vsix; do case "$file" in *@linux-x64.vsix) target=linux-x64 ;; *@linux-arm64.vsix) target=linux-arm64 ;; *@win32-x64.vsix) target=win32-x64 ;; *@win32-arm64.vsix) target=win32-arm64 ;; *@darwin-x64.vsix) target=darwin-x64 ;; *@darwin-arm64.vsix) target=darwin-arm64 ;; *@*.vsix) echo "Unexpected VSIX target: $file" >&2; exit 1 ;; *) target=universal ;; esac; pnpm exec vsce publish --oidc --skip-duplicate --packagePath "$file"; if [ "$target" = universal ]; then pnpm exec ovsx publish "$file" --trusted-publishing --skip-duplicate; else pnpm exec ovsx publish "$file" --target "$target" --trusted-publishing --skip-duplicate; fi; done',
       },
     ],
     [

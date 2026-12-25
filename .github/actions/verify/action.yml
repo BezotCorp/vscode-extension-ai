@@ -14,7 +14,9 @@ runs:
 
     - name: Install Standardizer
       shell: bash
-      run: cargo install --locked --version 1.2.0 standardizer
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: ./scripts/github/install-standardizer.sh
 
     - name: Check project conformity
       shell: bash
