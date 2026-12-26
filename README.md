@@ -234,10 +234,18 @@ Install dependencies:
 pnpm install
 ```
 
-Compile the extension:
+Generate internationalization resources and compile the extension
+from the repository root:
 
 ```bash
-pnpm compile
+./scripts/common/generate-internationalization.sh
+./scripts/common/compile-extension.sh
+```
+
+Run the shared local and CI validation:
+
+```bash
+./scripts/tests/test-integration.sh
 ```
 
 Contributions should preserve the explicit tool boundaries, permission model and local-first design.

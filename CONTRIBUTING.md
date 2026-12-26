@@ -39,6 +39,18 @@ No other commit prefix is used.
 
 ## Tests
 
+The pre-push hook, CI and release preparation use the same validation
+entrypoint:
+
+    ./scripts/tests/test-integration.sh
+
+It runs workspace-wide Clippy and Rust tests with locked dependencies,
+generates internationalization resources, compiles the extension and
+runs the TypeScript tests.
+
+CI additionally runs `standardizer check` and verifies that validation
+does not leave modifications to tracked files.
+
 ### Unit Tests
 
 Unit tests are kept close to the code they cover, inside a `tests/` subdirectory of the corresponding module.

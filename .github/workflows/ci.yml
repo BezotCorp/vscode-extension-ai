@@ -16,8 +16,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Load targets
         id: config
-        shell: bash
-        run: echo "matrix=$(tr -d '\n' < .github/release-platforms.json)" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/platforms
 
   ci-control:
     name: CI control (${{ matrix.target }})

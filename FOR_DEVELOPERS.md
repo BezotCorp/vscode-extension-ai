@@ -11,14 +11,20 @@ Development requires:
 - Visual Studio Code
 - Node.js
 - pnpm
+- Rust with Clippy and rustfmt
 
 Install the dependencies with:
 
     pnpm install
 
-Compile the extension with:
+Generate internationalization resources and compile the extension with:
 
-    pnpm compile
+    ./scripts/common/generate-internationalization.sh
+    ./scripts/common/compile-extension.sh
+
+Run the shared local and CI validation with:
+
+    ./scripts/tests/test-integration.sh
 
 Open the repository in Visual Studio Code and launch the included Extension Development Host configuration to run the development version of the extension.
 

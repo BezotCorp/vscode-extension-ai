@@ -5,14 +5,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 cd "$ROOT"
 
-export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked --no-fail-fast "$@"
 
-if [ "${1:-}" = "--prepare" ]; then
-  exit 0
-fi
+./scripts/common/generate-internationalization.sh
+./scripts/common/compile-extension.sh
 
-cargo test --locked "$@" || exit $?
-
-cargo run --release --quiet --locked --package internationalization -- . || exit $?
-pnpm --dir extension compile || exit $?
-pnpm --dir extension test || exit $?
+pnpm --dir extension test
