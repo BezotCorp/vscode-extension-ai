@@ -48,8 +48,8 @@ describe('pathMatches on local paths', () => {
     expect(pathMatches(pattern, path.join(directory, 'nested', 'public.txt'), [root])).toBe(false);
   });
 
-  it('matches Windows protected filenames case-insensitively', () => {
-    if (process.platform !== 'win32') {
+  it('matches Windows and macOS protected filenames case-insensitively', () => {
+    if (process.platform !== 'win32' && process.platform !== 'darwin') {
       return;
     }
 

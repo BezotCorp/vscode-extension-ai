@@ -1,0 +1,27 @@
+name: Refresh PR CI status
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [dev, main]
+  workflow_run:
+    workflows: [CI]
+    types: [requested, in_progress, completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  statuses: read
+  pull-requests: write
+
+concurrency:
+  group: refresh-pr-ci-status
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    uses: BezotCorp/.github/.github/workflows/refresh-pr-ci.yml@main
+    with:
+      ci-workflow: ci.yml

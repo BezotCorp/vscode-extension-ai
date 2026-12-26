@@ -3,6 +3,7 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: release-main
@@ -12,159 +13,42 @@ permissions:
   contents: read
 
 jobs:
-  platforms:
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.config.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Load targets
-        id: config
-        shell: bash
-        run: echo "matrix=$(tr -d '\n' < .github/release-platforms.json)" >> "$GITHUB_OUTPUT"
-
-  prepare:
-    name: Prepare (${{ matrix.target }})
-    needs: platforms
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Prepare and verify
-        uses: ./.github/actions/verify
-
-      - name: Create release bot token
-        id: app-token
-        uses: actions/create-github-app-token@v3
-        with:
-          client-id: ${{ secrets.BEZOTCORP_RELEASE_BOT_CLIENT_ID }}
-          private-key: ${{ secrets.BEZOTCORP_RELEASE_BOT_PRIVATE_KEY }}
-
-      - name: Build versioned VSIX
-        env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-          VSCE_TARGET: ${{ matrix.target }}
-          BEZOTCORP_RELEASE_PHASE: package
-        run: pnpm --dir extension run release
-
-      - name: Record platform result
-        shell: bash
-        run: cargo run --release --quiet --locked --package release-preparer -- record .release-state "${{ matrix.target }}" "$GITHUB_SHA" extension extension
-
-      - name: Upload platform state
-        uses: actions/upload-artifact@v7
-        with:
-          name: state-${{ matrix.target }}
-          path: .release-state/${{ matrix.target }}.bin
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Upload VSIX
-        if: hashFiles('extension/*.vsix') != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: vsix-${{ matrix.target }}
-          path: "extension/*.vsix"
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Upload prepared manifest
-        if: strategy.job-index == 0 && hashFiles('extension/*.vsix') != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-manifest
-          path: |
-            extension/package.json
-            extension/CHANGELOG.md
-          if-no-files-found: error
-          retention-days: 1
-
-  publish:
-    name: Publish release
-    needs: [platforms, prepare]
-    runs-on: ubuntu-latest
+  version:
+    uses: ./.github/workflows/worker-version.yml
+    secrets: inherit
     permissions:
       contents: write
-      issues: write
       pull-requests: write
+
+  build:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    uses: ./.github/workflows/worker-build.yml
+    with:
+      source-sha: ${{ needs.version.outputs.source-sha }}
+
+  publish:
+    needs: [version, build]
+    if: needs.version.outputs.publish == 'true'
+    uses: ./.github/workflows/worker-publish.yml
+    secrets: inherit
+    permissions:
+      contents: write
       id-token: write
-    steps:
-      - name: Create release bot token
-        uses: actions/create-github-app-token@v3
-        id: app-token
-        with:
-          client-id: ${{ secrets.BEZOTCORP_RELEASE_BOT_CLIENT_ID }}
-          private-key: ${{ secrets.BEZOTCORP_RELEASE_BOT_PRIVATE_KEY }}
+    with:
+      source-sha: ${{ needs.version.outputs.source-sha }}
+      version: ${{ needs.version.outputs.version }}
 
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup pnpm and Node
-        uses: pnpm/setup@v3
-        with:
-          version: 12.26.0
-          runtime: node@26.14.0
-          cache: true
-          require-lockfile: true
-
-      - name: Download platform states
-        uses: actions/download-artifact@v8
-        with:
-          pattern: state-*
-          path: .release-state
-          merge-multiple: true
-
-      - name: Decide release
-        id: decision
-        shell: bash
-        run: cargo run --release --quiet --locked --package release-preparer -- decision .release-state .github/release-platforms.json "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-
-      - name: Download VSIX
-        if: steps.decision.outputs.publish == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          pattern: vsix-*
-          path: extension
-          merge-multiple: true
-
-      - name: Download prepared manifest
-        if: steps.decision.outputs.publish == 'true'
-        uses: actions/download-artifact@v8
-        with:
-          name: release-manifest
-          path: .release-prepared
-
-      - name: Verify release artifacts
-        if: steps.decision.outputs.publish == 'true'
-        run: cargo run --release --quiet --locked --package release-preparer -- verify .release-state .github/release-platforms.json "$GITHUB_SHA" .release-prepared extension
-
-      - name: Restore prepared version
-        if: steps.decision.outputs.publish == 'true'
-        shell: bash
-        run: |
-          cp .release-prepared/package.json extension/package.json
-          cp .release-prepared/CHANGELOG.md extension/CHANGELOG.md
-
-      - name: Publish to registries and GitHub
-        if: steps.decision.outputs.publish == 'true'
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-          BEZOTCORP_RELEASE_PHASE: publish
-        run: |
-          set -e
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
-          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w 0)"
-          pnpm --dir extension run release
+  sync:
+    needs: [version, publish]
+    if: >-
+      always() && !cancelled() &&
+      needs.version.result == 'success' &&
+      (needs.publish.result == 'success' ||
+      (needs.version.outputs.publish == 'false' &&
+      needs.publish.result == 'skipped'))
+    uses: ./.github/workflows/worker-sync.yml
+    secrets: inherit
+    permissions:
+      contents: write
+      pull-requests: write

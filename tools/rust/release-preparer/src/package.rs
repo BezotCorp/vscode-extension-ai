@@ -262,6 +262,22 @@ mod tests {
                 r#"<Package><Identity TargetPlatform="win32-x64" /></Package>"#,
                 "win32-x64",
             ),
+            (
+                r#"<Package><Identity TargetPlatform="linux-arm64" /></Package>"#,
+                "linux-arm64",
+            ),
+            (
+                r#"<Package><Identity TargetPlatform="win32-arm64" /></Package>"#,
+                "win32-arm64",
+            ),
+            (
+                r#"<Package><Identity TargetPlatform="darwin-x64" /></Package>"#,
+                "darwin-x64",
+            ),
+            (
+                r#"<Package><Identity TargetPlatform="darwin-arm64" /></Package>"#,
+                "darwin-arm64",
+            ),
             (r#"<Package><Identity /></Package>"#, "universal"),
         ] {
             let document = roxmltree::Document::parse(source)?;
