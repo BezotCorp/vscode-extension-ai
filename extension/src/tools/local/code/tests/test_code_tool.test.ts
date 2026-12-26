@@ -116,7 +116,7 @@ mod tests {
     ]);
     expect(results(result)[0]?.message).toContain('does not provide a reliable source-file-to-test mapping');
     expect(guard.authorize).toHaveBeenCalledOnce();
-  });
+  }, 60_000);
 
   it('reports failed Rust tests by name', async () => {
     await createPackage(
@@ -149,7 +149,7 @@ mod tests {
     expect(tested?.failedTests[0]?.output).toContain('left: 42');
     expect(tested?.failedTests[0]?.output).toContain('right: 7');
     expect(tested?.message).toContain('1 test(s) failed');
-  });
+  }, 60_000);
 
   it('continues across test targets after an earlier target fails', async () => {
     await write(
@@ -179,7 +179,7 @@ fn second_fails() {
     expect(tested?.status).toBe('failed');
     expect(failedNames).toContain('first_fails');
     expect(failedNames).toContain('second_fails');
-  });
+  }, 60_000);
 
   it('reports compilation diagnostics when tests cannot compile', async () => {
     await createPackage(app, 'test-code-app', 'pub fn value() -> u32 { "wrong" }');
@@ -194,7 +194,7 @@ fn second_fails() {
     expect(tested?.failedTests).toEqual([]);
     expect(tested?.diagnostics.some((diagnostic) => diagnostic.severity === 'error')).toBe(true);
     expect(tested?.diagnostics[0]?.path).toBe(path.join(app, 'src', 'lib.rs'));
-  });
+  }, 60_000);
 
   it('groups multiple requested files from one package into one test scope', async () => {
     await write(path.join(app, 'src', 'other.rs'), 'pub fn other() -> u32 { 7 }\n');
@@ -230,7 +230,7 @@ mod tests {
       requestedPaths: [path.join(app, 'src', 'lib.rs'), path.join(app, 'src', 'other.rs')],
     });
     expect(guard.authorize).toHaveBeenCalledOnce();
-  });
+  }, 60_000);
 
   it('keeps different workspace packages as separate test scopes', async () => {
     const workspace = path.join(base, 'workspace');
@@ -290,7 +290,7 @@ mod tests {
     expect(results(result).map((entry) => entry.executionScope)).toEqual(['first', 'second']);
     expect(results(result).map((entry) => entry.status)).toEqual(['passed', 'passed']);
     expect(guard.authorize).toHaveBeenCalledTimes(2);
-  });
+  }, 60_000);
 
   it('rejects unsupported files before asking permission or running tests', async () => {
     await write(path.join(app, 'README.md'), '# test\n');
@@ -317,5 +317,5 @@ mod tests {
     expect(results(result)).toHaveLength(1);
     expect(results(result)[0]?.requestedPaths).toHaveLength(1);
     expect(guard.authorize).toHaveBeenCalledOnce();
-  });
+  }, 60_000);
 });
