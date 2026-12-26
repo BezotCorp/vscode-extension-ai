@@ -4,7 +4,7 @@ set -euo pipefail
 TOOL="${1:-}"
 
 case "$TOOL" in
-  standardizer|standardizer-prepare-test-repository) ;;
+  standardizer) ;;
   *)
     printf 'Unsupported tool: %s\n' "$TOOL" >&2
     exit 1

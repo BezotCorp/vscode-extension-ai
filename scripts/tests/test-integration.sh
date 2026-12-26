@@ -7,8 +7,6 @@ cd "$ROOT"
 
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 
-./scripts/local/install-standardizer-prepare-test-repository.sh
-
 if [ "${1:-}" = "--prepare" ]; then
   exit 0
 fi
