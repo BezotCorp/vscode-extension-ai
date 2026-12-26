@@ -4,37 +4,17 @@ description: Run project conformity, generation, compilation and tests
 runs:
   using: composite
   steps:
-    - name: Setup pnpm and Node
-      uses: pnpm/setup@v3
-      with:
-        version: 12.26.0
-        runtime: node@26.14.0
-        cache: true
-        require-lockfile: true
-
-    - name: Install Standardizer
-      shell: bash
-      run: cargo install --locked --version 1.2.0 standardizer
+    - name: Setup project environment
+      uses: ./.github/actions/setup
 
     - name: Check project conformity
       shell: bash
-      run: |
-        set -e
-        standardizer check
-        cargo run --release --quiet --manifest-path tools/rust/internationalization/Cargo.toml -- .
+      run: standardizer check
+
+    - name: Run integration tests
+      shell: bash
+      run: ./scripts/tests/test-integration.sh
 
     - name: Verify project conformity
       shell: bash
       run: git diff --exit-code
-
-    - name: Run Rust tests
-      shell: bash
-      run: cargo test --workspace
-
-    - name: Compile TypeScript
-      shell: bash
-      run: pnpm --dir extension compile
-
-    - name: Run TypeScript tests
-      shell: bash
-      run: pnpm --dir extension test

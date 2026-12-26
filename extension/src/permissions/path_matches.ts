@@ -32,6 +32,10 @@ export function pathMatches(pattern: string, target: string, workspaceRoots: str
 }
 
 function localGlobMatches(pattern: string, target: string): boolean {
+  if (process.platform === 'darwin') {
+    return globMatches(pattern.toLowerCase(), target.toLowerCase());
+  }
+
   if (process.platform !== 'win32') {
     return globMatches(pattern, target);
   }
