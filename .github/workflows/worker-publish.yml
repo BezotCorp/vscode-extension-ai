@@ -1,0 +1,63 @@
+name: Publish release artifacts
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Create release bot token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.BEZOTCORP_RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.BEZOTCORP_RELEASE_BOT_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source-sha }}
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - uses: ./.github/actions/setup
+
+      - name: Download platform states
+        uses: actions/download-artifact@v8
+        with:
+          pattern: state-*
+          path: .release-state
+          merge-multiple: true
+
+      - name: Download VSIX
+        uses: actions/download-artifact@v8
+        with:
+          pattern: vsix-*
+          path: extension
+          merge-multiple: true
+
+      - name: Verify release artifacts
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: |
+          cargo run --release --quiet --locked --package release-preparer -- verify .release-state .github/release-platforms.json "$SOURCE_SHA" extension extension
+
+      - name: Publish verified release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_SOURCE_SHA: ${{ inputs.source-sha }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: ./scripts/github/publish-extension.sh

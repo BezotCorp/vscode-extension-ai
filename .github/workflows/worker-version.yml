@@ -1,0 +1,51 @@
+name: Prepare release version
+
+on:
+  workflow_call:
+    outputs:
+      publish:
+        value: ${{ jobs.version.outputs.publish }}
+      version:
+        value: ${{ jobs.version.outputs.version }}
+      source-sha:
+        value: ${{ jobs.version.outputs.source-sha }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      publish: ${{ steps.prepare.outputs.publish }}
+      version: ${{ steps.prepare.outputs.version }}
+      source-sha: ${{ steps.prepare.outputs.source_sha }}
+    steps:
+      - name: Create release bot token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.BEZOTCORP_RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.BEZOTCORP_RELEASE_BOT_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app-token.outputs.token }}
+
+      - uses: ./.github/actions/setup
+
+      - name: Configure Git identity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          BOT_ID=$(gh api 'users/bezotcorp-release-bot%5Bbot%5D' --jq .id)
+          git config user.name 'bezotcorp-release-bot[bot]'
+          git config user.email "$BOT_ID+bezotcorp-release-bot[bot]@users.noreply.github.com"
+
+      - name: Prepare and merge release version
+        id: prepare
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: ./scripts/github/prepare-release.sh
