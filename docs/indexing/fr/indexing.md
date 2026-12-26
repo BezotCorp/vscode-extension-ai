@@ -1,6 +1,6 @@
 # Architecture — Guichet unique des index
 
-[Documentation](../README.md) · [English](../en/indexing.md)
+[← Retour à la documentation générale](../../README.md) · [Choix de la langue](../README.md)
 
 > **Statut : contrat d'architecture.** Ce document fixe les responsabilités et les invariants attendus, indépendamment de l'état du code Rust. Il ne décrit pas automatiquement chaque comportement de l'implémentation actuelle.
 >

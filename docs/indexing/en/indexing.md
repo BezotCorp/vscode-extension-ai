@@ -1,6 +1,6 @@
 # Architecture — Single entry point for indexes
 
-[Documentation](../README.md) · [Français](../fr/indexing.md)
+[← Back to workspace documentation](../../README.md) · [Language selection](../README.md)
 
 > **Status: architecture contract.** This document defines expected responsibilities and invariants independently of the Rust code's state. It does not automatically describe every behavior of the current implementation.
 >

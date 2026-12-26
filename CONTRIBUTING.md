@@ -57,6 +57,15 @@ Component-specific testing conventions are maintained with each component.
 
 See the [extension developer guide](extension/FOR_DEVELOPERS.md).
 
+## Issue Management
+
+Issue management follows the
+[common BezotCorp conventions](https://github.com/BezotCorp/.github/blob/main/docs/issue-management.md).
+
+Repository-specific functional classification is documented in:
+
+- [Domains and subdomains](docs/domains/README.md)
+
 ## Pull Requests
 
 Describe clearly what the change does and why it is needed.

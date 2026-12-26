@@ -13,3 +13,7 @@ Component-specific documentation is maintained with its component.
 ## Index architecture
 
 - [Index architecture](indexing/README.md)
+
+## Issue classification
+
+- [Domains and subdomains](domains/README.md)
