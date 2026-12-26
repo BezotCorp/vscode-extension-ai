@@ -1,0 +1,77 @@
+name: Build release artifacts
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  platforms:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.config.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source-sha }}
+      - name: Load targets
+        id: config
+        uses: ./.github/actions/platforms
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: platforms
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+
+      - uses: ./.github/actions/verify
+
+      - name: Build versioned VSIX
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [ "$TARGET" = universal ]; then
+            pnpm --dir extension run package
+          else
+            pnpm --dir extension run package --target "$TARGET"
+          fi
+
+      - name: Record platform result
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo run --release --quiet --locked --package release-preparer -- record .release-state "$TARGET" "$SOURCE_SHA" extension extension
+
+      - name: Upload platform state
+        uses: actions/upload-artifact@v7
+        with:
+          name: state-${{ matrix.target }}
+          path: .release-state/${{ matrix.target }}.bin
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Upload VSIX
+        uses: actions/upload-artifact@v7
+        with:
+          name: vsix-${{ matrix.target }}
+          path: extension/*.vsix
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
