@@ -27,9 +27,9 @@ pub fn audit(root: &Path, reference: &Locale) -> Result<Vec<String>, Box<dyn Err
     let mut used: BTreeSet<(String, String)> = BTreeSet::new();
     let mut problems = Vec::new();
 
-    for file in typescript_files(&root.join("src"))? {
+    for file in typescript_files(&root.join("extension/src"))? {
         let name = file
-            .strip_prefix(root)?
+            .strip_prefix(root.join("extension"))?
             .to_string_lossy()
             .replace('\\', "/");
         let allowed = rules
@@ -91,7 +91,7 @@ pub fn audit(root: &Path, reference: &Locale) -> Result<Vec<String>, Box<dyn Err
         }
     }
 
-    let manifest = referenced_in_manifest(&root.join("package.json"))?;
+    let manifest = referenced_in_manifest(&root.join("extension/package.json"))?;
     let package: BTreeSet<&String> = reference
         .source
         .common

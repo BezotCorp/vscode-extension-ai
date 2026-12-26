@@ -7,9 +7,10 @@ coverage/
 # Python cache
 __pycache__/
 *.py[cod]
-/data/i18n/output/
 
 /dump.local.sh
 
 # Temporary release preparation state
 /.release-state/
+
+**/data/i18n/output/
