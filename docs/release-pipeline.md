@@ -5,11 +5,11 @@ started manually.
 
 Semantic-release determines the next version once. The release bot
 prepares package.json and CHANGELOG.md on release/pending. The
-versioning pull request must pass all seven platform CI controls
+versioning pull request must pass all supported platform CI controls
 before it is merged.
 
 The merge commit is verified against the original source and the
-prepared release commit. All seven VSIX packages are built from this
+prepared release commit. All platform-specific VSIX packages are built from this
 immutable merge commit.
 
 The Rust release-preparer validates the platform states, package

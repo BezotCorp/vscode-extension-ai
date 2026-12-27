@@ -21,39 +21,63 @@ fi
 shopt -s nullglob
 PACKAGES=(extension/*.vsix)
 
-if [ "${#PACKAGES[@]}" -ne 7 ]; then
-  echo "::error::Expected exactly seven VSIX packages."
+TARGETS=$(jq -ce '
+  .include | map(.target) |
+  select(length > 0) |
+  select(all(.[]; type == "string" and test("^[a-z0-9]+(-[a-z0-9]+)+$"))) |
+  select(length == (unique | length))
+' .github/release-platforms.json)
+
+EXPECTED_COUNT=$(jq length <<< "$TARGETS")
+
+if [ "${#PACKAGES[@]}" -ne "$EXPECTED_COUNT" ]; then
+  echo "::error::Unexpected number of VSIX packages."
+  exit 1
+fi
+
+FOUND_TARGETS=()
+
+for FILE in "${PACKAGES[@]}"; do
+  NAME=$(basename "$FILE")
+
+  if [[ "$NAME" != *@*.vsix ]]; then
+    echo "::error::Missing VSIX target: $FILE"
+    exit 1
+  fi
+
+  target="${NAME##*@}"
+  target="${target%.vsix}"
+
+  if ! jq -e --arg target "$target" 'index($target) != null' \
+    <<< "$TARGETS" >/dev/null; then
+    echo "::error::Unexpected VSIX target: $FILE"
+    exit 1
+  fi
+
+  FOUND_TARGETS+=("$target")
+done
+
+ACTUAL_TARGETS=$(printf '%s\n' "${FOUND_TARGETS[@]}" |
+  jq -Rsc 'split("\n") | map(select(length > 0)) | sort')
+
+if ! jq -e --argjson actual "$ACTUAL_TARGETS" \
+  'sort == $actual' <<< "$TARGETS" >/dev/null; then
+  echo "::error::Missing or duplicated VSIX targets."
   exit 1
 fi
 
 if [ -z "$TAG_SHA" ]; then
   for FILE in "${PACKAGES[@]}"; do
-    case "$FILE" in
-      *@linux-x64.vsix) target=linux-x64 ;;
-      *@linux-arm64.vsix) target=linux-arm64 ;;
-      *@win32-x64.vsix) target=win32-x64 ;;
-      *@win32-arm64.vsix) target=win32-arm64 ;;
-      *@darwin-x64.vsix) target=darwin-x64 ;;
-      *@darwin-arm64.vsix) target=darwin-arm64 ;;
-      *@*.vsix)
-        echo "::error::Unexpected VSIX target: $FILE"
-        exit 1
-        ;;
-      *) target=universal ;;
-    esac
+    target="${FILE##*@}"
+    target="${target%.vsix}"
 
     PACKAGE=$(realpath "$FILE")
 
     pnpm --dir extension exec vsce publish \
       --oidc --skip-duplicate --packagePath "$PACKAGE"
 
-    if [ "$target" = universal ]; then
-      pnpm --dir extension exec ovsx publish "$PACKAGE" \
-        --trusted-publishing --skip-duplicate
-    else
-      pnpm --dir extension exec ovsx publish "$PACKAGE" \
-        --target "$target" --trusted-publishing --skip-duplicate
-    fi
+    pnpm --dir extension exec ovsx publish "$PACKAGE" \
+      --target "$target" --trusted-publishing --skip-duplicate
   done
 
   # The tag is created only after both registries succeeded.
@@ -122,7 +146,8 @@ ASSETS=$(gh api --paginate \
   "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
   --jq '.[] | @json')
 
-jq -se 'length == 7 and all(.[]; .state == "uploaded")' \
+jq -se --argjson count "$EXPECTED_COUNT" \
+  'length == $count and all(.[]; .state == "uploaded")' \
   <<< "$ASSETS" >/dev/null
 
 gh release edit "$TAG" --repo "$REPO" --draft=false
