@@ -77,9 +77,11 @@ impl TypeScriptEmitter {
             format!("{imports}\n{body}")
         };
 
+        let path = PathBuf::from(format!("{}.ts", name.snake_case()));
+
         Ok(TypeScriptFile::new(
             name,
-            PathBuf::from(format!("{}.ts", declaration.output_stem(),)),
+            path,
             content,
             generated.declarations().clone(),
         ))

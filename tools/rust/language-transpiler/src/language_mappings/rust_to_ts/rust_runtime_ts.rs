@@ -62,7 +62,10 @@ impl RustRuntimeTs {
             .iter()
             .copied()
             .filter(|helper| {
-                body.contains(&format!("{helper}(")) || body.contains(&format!("{helper}<"))
+                body.contains(&format!("{helper}("))
+                    || body.contains(&format!("{helper}<"))
+                    || body.contains(&format!("{helper}."))
+                    || body.contains(&format!("instanceof {helper}"))
             })
             .collect()
     }

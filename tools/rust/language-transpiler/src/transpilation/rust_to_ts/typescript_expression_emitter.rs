@@ -372,7 +372,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     | "checked_rem"
                         if receiver_kind
                             .as_deref()
-                            .is_some_and(|name| RustInteger::names_integer_type(name)) =>
+                            .is_some_and(RustInteger::names_integer_type) =>
                     {
                         if arguments.len() != 1 {
                             return Err("checked arithmetic requires one argument".into());

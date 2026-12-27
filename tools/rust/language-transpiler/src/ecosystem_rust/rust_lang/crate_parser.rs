@@ -44,7 +44,6 @@ impl<'a> CrateParser<'a> {
         }
 
         let mut names = BTreeSet::new();
-        let mut stems = BTreeSet::new();
 
         for declaration in &declarations {
             let name = declaration.name();
@@ -53,12 +52,6 @@ impl<'a> CrateParser<'a> {
                 return Err(
                     format!("duplicate public Rust type in transpilation package: {name}").into(),
                 );
-            }
-
-            let stem = declaration.output_stem();
-
-            if !stems.insert(stem.clone()) {
-                return Err(format!("multiple public Rust types would generate {stem}.ts").into());
             }
         }
 

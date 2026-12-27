@@ -1,6 +1,6 @@
 use syn::{Generics, ItemEnum, ItemStruct, ItemType};
 
-use crate::{ecosystem_ecmascript::TypeScriptText, ecosystem_rust::RustSourceContext};
+use crate::ecosystem_rust::RustSourceContext;
 
 pub(crate) enum RustDeclaration {
     Struct {
@@ -24,11 +24,6 @@ impl RustDeclaration {
             Self::Enum { item, .. } => item.ident.to_string(),
             Self::Alias { item, .. } => item.ident.to_string(),
         }
-    }
-
-    /* A type is written to the file named after it, as its behavior is. */
-    pub(crate) fn output_stem(&self) -> String {
-        self.name().snake_case()
     }
 
     pub(crate) fn generics(&self) -> &Generics {

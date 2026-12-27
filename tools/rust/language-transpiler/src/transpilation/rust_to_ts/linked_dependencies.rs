@@ -7,9 +7,9 @@ use std::{
 use syn::Item;
 
 use crate::{
-    ecosystem_rust::RustDeclaration, generated_directory::GeneratedDirectory,
-    language_mappings::RustTypeTranspiledIntoTs, projection::Projection,
-    transpilation::TranspiledPackage,
+    ecosystem_ecmascript::TypeScriptText, ecosystem_rust::RustDeclaration,
+    generated_directory::GeneratedDirectory, language_mappings::RustTypeTranspiledIntoTs,
+    projection::Projection, transpilation::TranspiledPackage,
 };
 
 /* What the package being transpiled gets from the packages it depends on. */
@@ -84,10 +84,26 @@ impl LinkedDependencies {
         declarations: &[RustDeclaration],
     ) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
         let mut known_types = self.type_modules.clone();
+        let mut local_modules = BTreeSet::new();
 
         for declaration in declarations {
             let name = declaration.name();
-            let module = format!("./{}", declaration.output_stem());
+            let stem = name.snake_case();
+
+            if matches!(
+                stem.as_str(),
+                "index" | "rust_types" | "rust_runtime" | "node_runtime"
+            ) {
+                return Err(
+                    format!("Rust type {name} conflicts with generated file {stem}.ts").into(),
+                );
+            }
+
+            let module = format!("./{stem}");
+
+            if !local_modules.insert(module.clone()) {
+                return Err(format!("multiple public Rust types would generate {stem}.ts").into());
+            }
 
             if known_types.insert(name.clone(), module).is_some() {
                 return Err(format!("ambiguous local Rust type: {name}").into());
