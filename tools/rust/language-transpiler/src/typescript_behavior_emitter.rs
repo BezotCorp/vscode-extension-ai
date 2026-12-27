@@ -7,8 +7,9 @@ use std::{
 use syn::{FnArg, ImplItem, Item, ItemImpl, Pat, ReturnType, Type, Visibility};
 
 use crate::{
-    behavior_emission::BehaviorEmission, rust_program::RustProgram,
-    rust_source_context::RustSourceContext, type_transpiler::TypeTranspiler,
+    behavior_emission::BehaviorEmission, rust_expression_types::RustExpressionTypes,
+    rust_program::RustProgram, rust_source_context::RustSourceContext,
+    rust_type_transpiled_into_ts::RustTypeTranspiledIntoTs, type_transpiler::TypeTranspiler,
     typescript_expression_emitter::TypeScriptExpressionEmitter, typescript_file::TypeScriptFile,
     typescript_runtime::TypeScriptRuntime, typescript_type::TypeScriptType,
 };
@@ -122,12 +123,24 @@ impl TypeScriptBehaviorEmitter {
             }
 
             let mut generated_methods = String::new();
+            let mut owner_uses_rust_runtime = false;
 
             for method in methods {
-                let generated = self.method(&owner, method, &context, &mut types)?;
+                let generated =
+                    self.method(&owner, method, &context, program.items(), &mut types)?;
 
                 if [
                     "rustTry(",
+                    "RustResultBoundary",
+                    "RustOptionBoundary",
+                    "rustIter(",
+                    "rustFind(",
+                    "rustFilter(",
+                    "rustCollect(",
+                    "rustOkOr(",
+                    "rustOptionMap(",
+                    "rustOptionUnwrap(",
+                    "rustOptionUnwrapOr(",
                     "rustMap(",
                     "rustMapErr(",
                     "rustUnwrap(",
@@ -138,7 +151,7 @@ impl TypeScriptBehaviorEmitter {
                 .iter()
                 .any(|helper| generated.contains(helper))
                 {
-                    uses_rust_runtime = true;
+                    owner_uses_rust_runtime = true;
                 }
 
                 generated_methods.push_str(&generated);
@@ -152,10 +165,13 @@ impl TypeScriptBehaviorEmitter {
                 .iter()
                 .any(|generated| generated.named_types().contains("RustResult"))
             {
-                uses_rust_runtime = true;
+                owner_uses_rust_runtime = true;
             }
 
-            let imports = Self::imports(&owner, &types, uses_rust_runtime, &generated_methods);
+            uses_rust_runtime |= owner_uses_rust_runtime;
+
+            let imports =
+                Self::imports(&owner, &types, owner_uses_rust_runtime, &generated_methods);
 
             if !imports.is_empty() {
                 content.push_str(&imports);
@@ -170,7 +186,7 @@ impl TypeScriptBehaviorEmitter {
 
                 content.push_str(&format!(
                     "  {visibility} {}: {};\n",
-                    Self::identifier(name,),
+                    name,
                     generated.expression(),
                 ));
             }
@@ -181,18 +197,12 @@ impl TypeScriptBehaviorEmitter {
                 content.push_str("  private constructor(values: {\n");
 
                 for (name, generated, _) in &fields {
-                    content.push_str(&format!(
-                        "    {}: {};\n",
-                        Self::identifier(name,),
-                        generated.expression(),
-                    ));
+                    content.push_str(&format!("    {}: {};\n", name, generated.expression(),));
                 }
 
                 content.push_str("  }) {\n");
 
                 for (name, _, _) in &fields {
-                    let name = Self::identifier(name);
-
                     content.push_str(&format!("    this.{name} = values.{name};\n"));
                 }
 
@@ -230,6 +240,7 @@ impl TypeScriptBehaviorEmitter {
         owner: &str,
         method: &syn::ImplItemFn,
         context: &RustSourceContext,
+        items: &[Item],
         types: &mut Vec<TypeScriptType>,
     ) -> Result<String, Box<dyn Error>> {
         let has_receiver = method
@@ -256,11 +267,7 @@ impl TypeScriptBehaviorEmitter {
                     let generated =
                         Self::transpile_signature_type(owner, &argument.ty, context, self.runtime)?;
 
-                    parameters.push(format!(
-                        "{}: {}",
-                        Self::identifier(&identifier.ident.to_string(),),
-                        generated.expression(),
-                    ));
+                    parameters.push(format!("{}: {}", identifier.ident, generated.expression(),));
 
                     types.push(generated);
                 }
@@ -310,9 +317,59 @@ impl TypeScriptBehaviorEmitter {
             ""
         };
 
-        let mut emitter = TypeScriptExpressionEmitter::new(Some(owner.to_owned()));
+        let mut emitter = TypeScriptExpressionEmitter::new(owner.to_owned(), items, &method.sig);
 
-        let body = emitter.block(&method.block, 4)?;
+        let mut body = emitter.block(&method.block, 4)?;
+
+        types.extend(
+            emitter
+                .numeric_types()
+                .iter()
+                .copied()
+                .map(TypeScriptType::strict),
+        );
+
+        if body.contains("__rust_result.take(") {
+            let ReturnType::Type(_, rust_return_type) = &method.sig.output else {
+                return Err("question-mark propagation requires Option or Result".into());
+            };
+
+            let boundary = match RustExpressionTypes::type_name(rust_return_type).as_deref() {
+                Some("Result") => {
+                    let error = RustExpressionTypes::type_argument(rust_return_type, 1)
+                        .ok_or("Result requires an error type")?;
+
+                    let error =
+                        Self::transpile_signature_type(owner, &error, context, self.runtime)?;
+
+                    let expression = error.expression().to_owned();
+
+                    types.push(error);
+
+                    format!("new RustResultBoundary<{expression}>()")
+                }
+
+                Some("Option") => "new RustOptionBoundary()".to_owned(),
+
+                _ => {
+                    return Err("unsupported question-mark propagation return type".into());
+                }
+            };
+
+            let statements = body
+                .lines()
+                .map(|line| format!("  {line}\n"))
+                .collect::<String>();
+
+            body = format!(
+                "    const __rust_result = {boundary};\n\
+                 \x20   try {{\n\
+                 {statements}\
+                 \x20   }} catch (error) {{\n\
+                 \x20     return __rust_result.recover(error);\n\
+                 \x20   }}\n"
+            );
+        }
 
         Ok(format!(
             "  {visibility}{static_keyword}{async_keyword} {}({}): {return_type} {{\n{}  }}\n",
@@ -372,6 +429,28 @@ impl TypeScriptBehaviorEmitter {
             lines.insert(format!(
                 "import type {{ {} }} from \"./rust_types\";",
                 strict_types.into_iter().collect::<Vec<_>>().join(", "),
+            ));
+        }
+
+        let mut numeric_imports = BTreeSet::new();
+
+        for name in [
+            "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128",
+        ] {
+            if body.contains(&format!("{name}("))
+                && let Some(numeric_type) = RustTypeTranspiledIntoTs::from_rust_ident(name)
+                && types
+                    .iter()
+                    .any(|ty| ty.strict_types().contains(&numeric_type))
+            {
+                numeric_imports.insert(name);
+            }
+        }
+
+        if !numeric_imports.is_empty() {
+            lines.insert(format!(
+                "import {{ {} }} from \"./rust_types\";",
+                numeric_imports.into_iter().collect::<Vec<_>>().join(", "),
             ));
         }
 
@@ -435,7 +514,7 @@ impl TypeScriptBehaviorEmitter {
 
         if uses_rust_runtime {
             lines.insert(
-                "import { rustLen, rustMap, rustMapErr, rustToVec, rustTry, rustUnwrap, rustUnwrapOr } from \"./rust_runtime\";"
+                "import { RustOptionBoundary, RustResultBoundary, rustCollect, rustFilter, rustFind, rustIter, rustLen, rustMap, rustMapErr, rustOkOr, rustOptionMap, rustOptionUnwrap, rustOptionUnwrapOr, rustToVec, rustTry, rustUnwrap, rustUnwrapOr } from \"./rust_runtime\";"
                     .to_owned(),
             );
         }

@@ -11,6 +11,7 @@ mod projection;
 mod reachable_item;
 mod runtime_type_transpiler;
 mod rust_declaration;
+mod rust_expression_types;
 mod rust_program;
 mod rust_reachability;
 mod rust_source_context;
