@@ -7,8 +7,9 @@ use std::{
 };
 
 use crate::{
-    projection::Projection, typescript_runtime::TypeScriptRuntime,
-    typescript_validator::TypeScriptValidator,
+    ecosystem_ecmascript::{JsEnvironment, TypeChecker, TypeScriptValidator},
+    generated_path::GeneratedPath,
+    projection::Projection,
 };
 
 pub(crate) struct GeneratedDirectory {
@@ -32,7 +33,10 @@ impl GeneratedDirectory {
         }
     }
 
-    pub(crate) fn generate(&self, runtime: TypeScriptRuntime) -> Result<(), Box<dyn Error>> {
+    pub(crate) fn generate(
+        &self,
+        environment: Option<JsEnvironment>,
+    ) -> Result<(), Box<dyn Error>> {
         let previous = self.previous_files()?;
         let expected = self.expected_files();
 
@@ -40,7 +44,7 @@ impl GeneratedDirectory {
 
         fs::create_dir_all(&self.root)?;
 
-        self.validate_projections(runtime)?;
+        self.validate_projections(environment)?;
 
         self.validate_paths(&previous, &expected)?;
 
@@ -92,7 +96,7 @@ impl GeneratedDirectory {
 
         for projection in &self.projections {
             if !projection.synchronized(&self.root) {
-                differences.insert(Self::manifest_entry(projection.relative_path()));
+                differences.insert(projection.relative_path().manifest_entry());
             }
         }
 
@@ -124,7 +128,10 @@ impl GeneratedDirectory {
         .into())
     }
 
-    fn validate_projections(&self, runtime: TypeScriptRuntime) -> Result<(), Box<dyn Error>> {
+    fn validate_projections(
+        &self,
+        environment: Option<JsEnvironment>,
+    ) -> Result<(), Box<dyn Error>> {
         let directory = self.create_validation_directory()?;
 
         let validation = (|| -> Result<(), Box<dyn Error>> {
@@ -133,9 +140,10 @@ impl GeneratedDirectory {
                     projection.write(&directory)?;
                 }
 
-                TypeScriptValidator::validate(&directory, runtime)
+                TypeChecker::for_environment(environment)
+                    .check(&TypeScriptValidator::new(&directory))
             } else {
-                let mut common = Self::normalized_path(&self.root)?;
+                let mut common = self.root.normalized()?;
 
                 self.common_root(&mut common)?;
 
@@ -143,7 +151,7 @@ impl GeneratedDirectory {
 
                 let staged = self.stage(&projects, &common)?;
 
-                TypeScriptValidator::validate_project(&staged)
+                TypeScriptValidator::new(&staged).validate_project()
             }
         })();
 
@@ -165,73 +173,8 @@ impl GeneratedDirectory {
         }
     }
 
-    pub(crate) fn normalized_path(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
-        let absolute = std::path::absolute(path)?;
-
-        let mut normalized = PathBuf::new();
-
-        for component in absolute.components() {
-            match component {
-                Component::CurDir => {}
-
-                Component::ParentDir => {
-                    if !normalized.pop() {
-                        return Err("invalid parent path component".into());
-                    }
-                }
-
-                component => normalized.push(component.as_os_str()),
-            }
-        }
-
-        Ok(normalized)
-    }
-
-    pub(crate) fn relative_path(
-        origin: &Path,
-        destination: &Path,
-    ) -> Result<String, Box<dyn Error>> {
-        let origin = Self::normalized_path(origin)?;
-        let destination = Self::normalized_path(destination)?;
-
-        let origin = origin.components().collect::<Vec<_>>();
-        let destination = destination.components().collect::<Vec<_>>();
-
-        let common = origin
-            .iter()
-            .zip(&destination)
-            .take_while(|(left, right)| left == right)
-            .count();
-
-        if common == 0 {
-            return Err("generated project paths have no common filesystem root".into());
-        }
-
-        let mut result = PathBuf::new();
-
-        for _ in common..origin.len() {
-            result.push("..");
-        }
-
-        for component in &destination[common..] {
-            result.push(component.as_os_str());
-        }
-
-        let value = result.to_string_lossy().replace('\\', "/");
-
-        if value.is_empty() {
-            return Err("dependent projects have identical output paths".into());
-        }
-
-        if value.starts_with("..") {
-            Ok(value)
-        } else {
-            Ok(format!("./{value}"))
-        }
-    }
-
     fn common_root(&self, common: &mut PathBuf) -> Result<(), Box<dyn Error>> {
-        let root = Self::normalized_path(&self.root)?;
+        let root = self.root.normalized()?;
 
         while !root.starts_with(common.as_path()) {
             if !common.pop() {
@@ -247,7 +190,7 @@ impl GeneratedDirectory {
     }
 
     fn stage(&self, directory: &Path, common: &Path) -> Result<PathBuf, Box<dyn Error>> {
-        let root = Self::normalized_path(&self.root)?;
+        let root = self.root.normalized()?;
         let target = directory.join(root.strip_prefix(common)?);
 
         fs::create_dir_all(&target)?;
@@ -281,14 +224,10 @@ impl GeneratedDirectory {
         Err("cannot allocate a TypeScript validation directory".into())
     }
 
-    fn manifest_entry(path: &Path) -> String {
-        path.display().to_string().replace('\\', "/")
-    }
-
     fn expected_files(&self) -> BTreeSet<String> {
         self.projections
             .iter()
-            .map(|projection| Self::manifest_entry(projection.relative_path()))
+            .map(|projection| projection.relative_path().manifest_entry())
             .collect()
     }
 
@@ -343,7 +282,7 @@ impl GeneratedDirectory {
     }
 
     fn validate_generated_path(&self, path: &Path) -> Result<(), Box<dyn Error>> {
-        let entry = Self::manifest_entry(path);
+        let entry = path.manifest_entry();
 
         if entry.split('/').any(|component| {
             component.is_empty()
@@ -378,33 +317,14 @@ impl GeneratedDirectory {
 
         let mut current = self.root.clone();
 
-        Self::validate_existing_path(&current, true)?;
+        current.validate_generated_entry(true)?;
 
         let mut components = path.components().peekable();
 
         while let Some(component) = components.next() {
             current.push(component.as_os_str());
 
-            Self::validate_existing_path(&current, components.peek().is_some())?;
-        }
-
-        Ok(())
-    }
-
-    fn validate_existing_path(path: &Path, directory: bool) -> Result<(), Box<dyn Error>> {
-        match fs::symlink_metadata(path) {
-            Ok(metadata) => {
-                if metadata.file_type().is_symlink()
-                    || (directory && !metadata.is_dir())
-                    || (!directory && !metadata.is_file())
-                {
-                    return Err(
-                        format!("unsafe generated filesystem entry: {}", path.display(),).into(),
-                    );
-                }
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+            current.validate_generated_entry(components.peek().is_some())?;
         }
 
         Ok(())

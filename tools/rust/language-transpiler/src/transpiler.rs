@@ -1,17 +1,18 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    error::Error,
-    path::PathBuf,
-};
+use std::{collections::BTreeSet, error::Error, path::PathBuf};
 
 use crate::{
-    cargo_package::CargoPackage, config::Config, crate_parser::CrateParser,
-    generated_directory::GeneratedDirectory, projection::Projection, rust_program::RustProgram,
-    rust_target_info::RustTargetInfo, rust_type_transpiled_into_ts::RustTypeTranspiledIntoTs,
-    transpiled_package::TranspiledPackage, typescript_behavior_emitter::TypeScriptBehaviorEmitter,
-    typescript_emitter::TypeScriptEmitter, typescript_node_runtime::TypeScriptNodeRuntime,
-    typescript_package::TypeScriptPackage, typescript_runtime::TypeScriptRuntime,
-    typescript_rust_runtime::TypeScriptRustRuntime,
+    config::Config,
+    ecosystem_ecmascript::{IndexFile, TypeScriptConfig},
+    ecosystem_rust::{CargoPackage, CrateParser, RustProgram, RustTargetInfo},
+    generated_path::GeneratedPath,
+    language_mappings::{
+        CargoPackageJson, ExecutableGeneration, PackageLinking, RustResultTs, RustRuntimeTs,
+        RustTypeTranspiledIntoTs, TypeScriptBehaviorEmitter, TypeScriptEmitter,
+        TypeScriptNodeRuntime,
+    },
+    linked_dependencies::LinkedDependencies,
+    projection::Projection,
+    transpiled_package::TranspiledPackage,
 };
 
 pub(crate) struct Transpiler {
@@ -31,8 +32,8 @@ impl Transpiler {
         let mut failures = Vec::new();
 
         for configuration in self.config.crates() {
-            let generated_directory = match self.generated_directory(configuration) {
-                Ok(generated_directory) => generated_directory,
+            let transpiled = match self.transpiled_package(configuration) {
+                Ok(transpiled) => transpiled,
 
                 Err(error) => {
                     failures.push(format!(
@@ -44,10 +45,7 @@ impl Transpiler {
                 }
             };
 
-            if let Err(error) = generated_directory
-                .directory
-                .generate(configuration.runtime())
-            {
+            if let Err(error) = transpiled.generate(configuration.environment()) {
                 failures.push(format!(
                     "{}: generation failed: {error}",
                     configuration.source().display(),
@@ -75,9 +73,9 @@ impl Transpiler {
         let mut failures = Vec::new();
 
         for configuration in self.config.crates() {
-            match self.generated_directory(configuration) {
-                Ok(generated_directory) => {
-                    if let Err(error) = generated_directory.directory.check() {
+            match self.transpiled_package(configuration) {
+                Ok(transpiled) => {
+                    if let Err(error) = transpiled.check() {
                         failures.push(format!(
                             "{}: generated output check failed: {error}",
                             configuration.source().display(),
@@ -110,7 +108,7 @@ impl Transpiler {
         .into())
     }
 
-    fn generated_directory(
+    fn transpiled_package(
         &self,
         configuration: &crate::crate_configuration::CrateConfiguration,
     ) -> Result<TranspiledPackage, Box<dyn Error>> {
@@ -129,12 +127,12 @@ impl Transpiler {
         }
 
         let package = CargoPackage::inspect(&source)?;
-        let runtime = configuration.runtime();
+        let environment = configuration.environment();
 
         let executable = package.kind().has_binary();
 
         if executable {
-            if runtime != TypeScriptRuntime::Node {
+            if !ExecutableGeneration::is_supported_by(environment) {
                 return Err("executable generation currently requires Node".into());
             }
 
@@ -146,11 +144,7 @@ impl Transpiler {
             }
         }
 
-        let mut dependencies = BTreeMap::new();
-        let mut dependency_directories = Vec::new();
-        let mut dependency_modules = BTreeMap::new();
-        let mut dependency_strict_types = BTreeMap::new();
-        let mut semantic_items = BTreeMap::new();
+        let mut linked = LinkedDependencies::default();
 
         for dependency in package.dependencies() {
             let dependency_configuration = self
@@ -167,7 +161,9 @@ impl Transpiler {
                     )
                 })?;
 
-            if runtime != TypeScriptRuntime::Node || dependency_configuration.runtime() != runtime {
+            if !PackageLinking::is_supported_by(environment)
+                || dependency_configuration.environment() != environment
+            {
                 return Err(
                     "linked TypeScript packages currently require the same Node runtime".into(),
                 );
@@ -190,40 +186,17 @@ impl Transpiler {
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("@generated/{}", dependency_package.name()));
 
-            let relative = GeneratedDirectory::relative_path(
-                configuration.output(),
-                dependency_configuration.output(),
-            )?;
+            let relative = configuration
+                .output()
+                .relative_path_to(dependency_configuration.output())?;
 
-            if dependencies.insert(name.clone(), relative).is_some() {
-                return Err(format!("duplicate generated package name: {name}").into());
-            }
+            linked.add_package(&name, relative)?;
 
-            let dependency = self.transpile_package(dependency_configuration, active)?;
-
-            for symbol in dependency.public_types {
-                if dependency_modules
-                    .insert(symbol.clone(), name.clone())
-                    .is_some()
-                {
-                    return Err(format!("ambiguous imported Rust type: {symbol}").into());
-                }
-            }
-
-            for strict_type in dependency.strict_types {
-                dependency_strict_types
-                    .entry(strict_type)
-                    .or_insert_with(|| name.clone());
-            }
-
-            for (source, items) in dependency.semantic_items {
-                semantic_items.entry(source).or_insert(items);
-            }
-
-            dependency_directories.push(dependency.directory);
+            self.transpile_package(dependency_configuration, active)?
+                .link_into(&name, &mut linked)?;
         }
 
-        let declarations = CrateParser::parse(&source, executable)?;
+        let declarations = CrateParser::new(&source, executable).parse()?;
 
         let public_types = if executable {
             BTreeSet::new()
@@ -234,7 +207,7 @@ impl Transpiler {
                 .collect::<BTreeSet<_>>()
         };
 
-        let mut known_types = dependency_modules;
+        let mut known_types = linked.type_modules().clone();
 
         for declaration in &declarations {
             let name = declaration.name();
@@ -247,12 +220,9 @@ impl Transpiler {
 
         let program = RustProgram::parse(&source)?;
 
-        semantic_items.insert(source.clone(), program.items().to_vec());
+        linked.set_own_items(source.clone(), program.items().to_vec());
 
-        let all_items = semantic_items
-            .values()
-            .flat_map(|items| items.iter().cloned())
-            .collect::<Vec<_>>();
+        let all_items = linked.all_items();
 
         let mut declared_names = BTreeSet::new();
 
@@ -269,7 +239,7 @@ impl Transpiler {
             }
         }
 
-        let composite = !dependencies.is_empty()
+        let composite = !linked.packages().is_empty()
             || self.config.crates().iter().any(|candidate| {
                 CargoPackage::inspect(candidate.source())
                     .is_ok_and(|candidate| candidate.dependencies().contains(&source))
@@ -277,7 +247,7 @@ impl Transpiler {
 
         let modules = known_types.clone();
 
-        let emitter = TypeScriptEmitter::new(known_types, runtime);
+        let emitter = TypeScriptEmitter::new(known_types, environment);
 
         let mut files = declarations
             .iter()
@@ -286,7 +256,7 @@ impl Transpiler {
 
         files.sort_by(|left, right| left.path().cmp(right.path()));
 
-        let behavior = TypeScriptBehaviorEmitter::new(runtime)
+        let behavior = TypeScriptBehaviorEmitter::new(environment)
             .emit(&program, &all_items, &modules, executable)?;
 
         let behavior_value_exports = behavior.value_exports().clone();
@@ -303,11 +273,11 @@ impl Transpiler {
 
         let uses_node_runtime = files
             .iter()
-            .any(|file| file.content().contains("./node_runtime"));
+            .any(|file| file.content().contains(TypeScriptNodeRuntime::MODULE));
 
         let mut strict_types = files
             .iter()
-            .flat_map(|file| file.strict_types().iter().copied())
+            .flat_map(|file| file.declarations().iter().copied())
             .collect::<BTreeSet<_>>();
 
         if uses_node_runtime {
@@ -337,68 +307,67 @@ impl Transpiler {
         if !strict_types.is_empty() {
             projections.push(Projection::new(
                 "src/rust_types.ts",
-                self.strict_types_file(&strict_types, &dependency_strict_types)?,
+                self.strict_types_file(&strict_types, &linked)?,
             ));
         }
 
         if uses_rust_runtime {
-            projections.push(Projection::new(
-                "src/rust_runtime.ts",
-                TypeScriptRustRuntime::CONTENT,
-            ));
+            projections.push(Projection::new(RustRuntimeTs::PATH, RustRuntimeTs::CONTENT));
         }
 
         if uses_node_runtime {
             projections.push(Projection::new(
-                "src/node_runtime.ts",
+                TypeScriptNodeRuntime::PATH,
                 TypeScriptNodeRuntime::CONTENT,
             ));
         }
 
-        projections.push(Projection::new(
-            "src/index.ts",
-            Self::index_file(
-                &files,
-                !strict_types.is_empty(),
-                &behavior_value_exports,
-                uses_rust_runtime,
-                executable,
-            ),
-        ));
+        let mut index = IndexFile::new(&files, &behavior_value_exports, executable);
 
-        let typescript_package =
-            TypeScriptPackage::new(&package, configuration, runtime, &dependencies, composite);
+        if !strict_types.is_empty() {
+            index.re_export_all("./rust_types");
+        }
+
+        if uses_rust_runtime {
+            index.re_export_type(RustResultTs::NAME, RustRuntimeTs::MODULE);
+        }
+
+        projections.push(Projection::new("src/index.ts", index.render()));
 
         projections.push(Projection::new(
             "package.json",
-            typescript_package.package_json()?,
+            CargoPackageJson::new(
+                &package,
+                configuration.package_name(),
+                configuration.publish(),
+                configuration.output(),
+                environment,
+                linked.packages(),
+            )
+            .render()?,
         ));
 
         projections.push(Projection::new(
             "tsconfig.json",
-            typescript_package.tsconfig_json()?,
+            TypeScriptConfig::new(environment, linked.packages(), composite).render()?,
         ));
 
         projections.sort_by(|left, right| left.relative_path().cmp(right.relative_path()));
 
         active.remove(&source);
 
-        Ok(TranspiledPackage {
-            directory: GeneratedDirectory::new(
-                configuration.output(),
-                projections,
-                dependency_directories,
-            ),
-            semantic_items,
+        Ok(linked.into_package(
+            configuration.output(),
+            projections,
             public_types,
             strict_types,
-        })
+        ))
     }
 
     fn strict_types_file(
         &self,
         strict_types: &BTreeSet<RustTypeTranspiledIntoTs>,
-        dependencies: &BTreeMap<RustTypeTranspiledIntoTs, String>,
+        linked: &LinkedDependencies,
     ) -> Result<String, Box<dyn Error>> {
         let mut content = String::from("// Generated from canonical Rust types. Do not edit.\n\n");
 
@@ -406,9 +375,9 @@ impl Transpiler {
             let name = strict_type.typescript_name();
             let constructor = name.to_ascii_lowercase();
 
-            if (crate::rust_expression_types::RustExpressionTypes::integer(&constructor)
+            if (crate::ecosystem_rust::RustInteger::parse(&constructor).is_some()
                 || matches!(constructor.as_str(), "usize" | "isize"))
-                && let Some(dependency) = dependencies.get(strict_type)
+                && let Some(dependency) = linked.package_declaring(*strict_type)
             {
                 content.push_str(&format!(
                     "export {{ type {name}, {constructor} }} from {dependency:?};\n\n"
@@ -425,52 +394,5 @@ impl Transpiler {
         }
 
         Ok(format!("{}\n", content.trim_end()))
-    }
-
-    fn index_file(
-        files: &[crate::typescript_file::TypeScriptFile],
-        has_strict_types: bool,
-        value_exports: &BTreeSet<String>,
-        uses_rust_runtime: bool,
-        executable: bool,
-    ) -> String {
-        if executable {
-            return "export {};\n".to_owned();
-        }
-
-        let mut lines = files
-            .iter()
-            .map(|file| {
-                let stem = file
-                    .path()
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    .expect("generated TypeScript filename");
-
-                if value_exports.contains(file.type_name()) {
-                    format!("export {{ {} }} from \"./{}\";", file.type_name(), stem,)
-                } else {
-                    format!(
-                        "export type {{ {} }} from \"./{}\";",
-                        file.type_name(),
-                        stem,
-                    )
-                }
-            })
-            .collect::<Vec<_>>();
-
-        if has_strict_types {
-            lines.push("export * from \"./rust_types\";".to_owned());
-        }
-
-        if uses_rust_runtime {
-            lines.push("export type { RustResult } from \"./rust_runtime\";".to_owned());
-        }
-
-        if lines.is_empty() {
-            String::new()
-        } else {
-            format!("{}\n", lines.join("\n"),)
-        }
     }
 }

@@ -4,6 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::transpiler::Transpiler;
+
 pub(crate) enum Command {
     Generate(PathBuf),
     Check(PathBuf),
@@ -48,6 +50,14 @@ impl Command {
     pub(crate) fn config_path(&self) -> &Path {
         match self {
             Self::Generate(path) | Self::Check(path) => path,
+        }
+    }
+
+    pub(crate) fn run(&self, transpiler: &Transpiler) -> Result<(), Box<dyn Error>> {
+        match self {
+            Self::Generate(_) => transpiler.generate(),
+
+            Self::Check(_) => transpiler.check(),
         }
     }
 
