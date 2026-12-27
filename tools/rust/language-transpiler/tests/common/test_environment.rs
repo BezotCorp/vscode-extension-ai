@@ -33,7 +33,24 @@ impl TestEnvironment {
         assert!(root.is_absolute());
         assert!(root.is_dir());
 
-        Self { root }
+        let environment = Self { root };
+
+        let dependencies = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../extension/node_modules")
+            .canonicalize()
+            .expect("cannot locate TypeScript dependencies");
+
+        let destination = environment.path("node_modules");
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&dependencies, &destination)
+            .expect("cannot link TypeScript dependencies");
+
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&dependencies, &destination)
+            .expect("cannot link TypeScript dependencies");
+
+        environment
     }
 
     pub fn path(&self, relative: &str) -> PathBuf {

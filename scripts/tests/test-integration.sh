@@ -24,7 +24,7 @@ case "$(uname -s)" in
 esac
 
 export TEST_ENVIRONMENT_PREPARER="$TARGET_DIRECTORY/debug/$PREPARER_FILENAME"
-export PATH="$ROOT/node_modules/.bin:$PATH"
+export PATH="$ROOT/extension/node_modules/.bin:$ROOT/node_modules/.bin:$PATH"
 
 cargo test --workspace --locked --no-fail-fast "$@"
 pnpm --dir extension test
