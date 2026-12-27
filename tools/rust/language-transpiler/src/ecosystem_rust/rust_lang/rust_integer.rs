@@ -28,6 +28,11 @@ impl RustInteger {
         Some(Self { signed, width })
     }
 
+    /* Any Rust integer type, including usize and isize which `parse` excludes. */
+    pub(crate) fn names_integer_type(name: &str) -> bool {
+        Self::parse(name).is_some() || matches!(name, "usize" | "isize")
+    }
+
     pub(crate) fn width(self) -> u16 {
         self.width
     }

@@ -39,7 +39,7 @@ impl ExecutableEntry for ItemFn {
 
         let mut emitter = TypeScriptExpressionEmitter::new("main".to_owned(), items, &self.sig);
 
-        let body = emitter.block(&self.block, 2)?;
+        let body = emitter.block_with_tail(&self.block, 2, return_type != "void")?;
 
         let mut types = emitter
             .numeric_types()

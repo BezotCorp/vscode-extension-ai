@@ -320,10 +320,7 @@ impl<'a> RustExpressionTypes<'a> {
                     return syn::parse_str(&owner).ok();
                 }
 
-                if method == "from"
-                    && (RustInteger::parse(&owner).is_some()
-                        || matches!(owner.as_str(), "usize" | "isize"))
-                {
+                if method == "from" && (RustInteger::names_integer_type(&owner)) {
                     return syn::parse_str(&owner).ok();
                 }
 
@@ -495,9 +492,7 @@ impl<'a> RustExpressionTypes<'a> {
                         name,
                         "checked_add" | "checked_sub" | "checked_mul" | "checked_div"
                         | "checked_rem",
-                    ) if RustInteger::parse(name).is_some()
-                        || matches!(name, "usize" | "isize") =>
-                    {
+                    ) if RustInteger::names_integer_type(name) => {
                         Some(parse_quote!(Option<#receiver>))
                     }
 

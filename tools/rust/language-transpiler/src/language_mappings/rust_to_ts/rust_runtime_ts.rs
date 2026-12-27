@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::language_mappings::{
     RustBTreeMapTs, RustIntegerTs, RustIteratorTs, RustMapTs, RustOptionTs, RustResultTs,
     RustStringTs, RustVecTs, UsizeTs,
@@ -53,6 +55,17 @@ impl RustRuntimeTs {
         "rustUnwrap",
         "rustUnwrapOr",
     ];
+
+    /* The helpers that a piece of generated code calls. */
+    pub(crate) fn helpers_used_by(body: &str) -> BTreeSet<&'static str> {
+        Self::HELPERS
+            .iter()
+            .copied()
+            .filter(|helper| {
+                body.contains(&format!("{helper}(")) || body.contains(&format!("{helper}<"))
+            })
+            .collect()
+    }
 
     pub(crate) fn content() -> String {
         [

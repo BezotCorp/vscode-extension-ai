@@ -2,7 +2,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::ecosystem_ecmascript::{JsEnvironment, JsEnvironmentDetector};
+use crate::{
+    ecosystem_ecmascript::{JsEnvironment, JsEnvironmentDetector},
+    transpilation::ConfiguredEnvironment,
+};
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct CrateConfiguration {
@@ -51,29 +54,6 @@ impl CrateConfiguration {
         match self.environment {
             Some(configured) => configured.environment(),
             None => JsEnvironmentDetector::new(&self.output).detect(),
-        }
-    }
-}
-
-/* What "runtime" may say in the configuration file. */
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum ConfiguredEnvironment {
-    Node,
-    Bun,
-    Deno,
-    Browser,
-    Generic,
-}
-
-impl ConfiguredEnvironment {
-    fn environment(self) -> Option<JsEnvironment> {
-        match self {
-            Self::Node => Some(JsEnvironment::Node),
-            Self::Bun => Some(JsEnvironment::Bun),
-            Self::Deno => Some(JsEnvironment::Deno),
-            Self::Browser => Some(JsEnvironment::Browser),
-            Self::Generic => None,
         }
     }
 }

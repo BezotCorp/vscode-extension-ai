@@ -62,10 +62,12 @@ impl<'a> TypeScriptImports<'a> {
 
         let mut numeric_imports = BTreeSet::new();
 
+        /* A constructor is either called or used for one of its operations. */
         for name in [
-            "i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128",
+            "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+            "f32",
         ] {
-            if self.body.contains(&format!("{name}("))
+            if (self.body.contains(&format!("{name}(")) || self.body.contains(&format!("{name}.")))
                 && let Some(numeric_type) = RustTypeTranspiledIntoTs::from_rust_ident(name)
                 && self
                     .types
@@ -153,14 +155,7 @@ impl<'a> TypeScriptImports<'a> {
         }
 
         if self.uses_rust_runtime {
-            let imports = RustRuntimeTs::HELPERS
-                .iter()
-                .copied()
-                .filter(|helper| {
-                    self.body.contains(&format!("{helper}("))
-                        || self.body.contains(&format!("{helper}<"))
-                })
-                .collect::<BTreeSet<_>>();
+            let imports = RustRuntimeTs::helpers_used_by(self.body);
 
             if !imports.is_empty() {
                 lines.insert(

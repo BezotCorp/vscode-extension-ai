@@ -11,7 +11,7 @@ use crate::{
     ecosystem_rust::{
         DerivedDefault, ImplOwner, RustIdentifier, RustProgram, RustSourceContext, SynTypeReading,
     },
-    language_mappings::{RustName, RustResultTs, RustTypeTranspiledIntoTs},
+    language_mappings::{RustName, RustResultTs, RustRuntimeTs, RustTypeTranspiledIntoTs},
     transpilation::{
         BehaviorEmission, ExecutableEntry, SemanticItems, TypeScriptDefaultMethod,
         TypeScriptExpressionEmitter, TypeScriptImports, TypeTranspiler,
@@ -143,52 +143,7 @@ impl TypeScriptBehaviorEmitter {
                 let generated =
                     self.method(&owner, method, &context, semantic_items, &mut types)?;
 
-                if [
-                    "rustTry(",
-                    "RustResultBoundary",
-                    "RustOptionBoundary",
-                    "rustIter(",
-                    "rustVecGet(",
-                    "rustVecTruncate(",
-                    "rustTake(",
-                    "rustCount(",
-                    "rustAny(",
-                    "rustAll(",
-                    "rustNext(",
-                    "rustMapGet(",
-                    "rustMapRemove(",
-                    "rustMapInsert(",
-                    "rustBTreeEntries(",
-                    "rustSkip(",
-                    "rustSplitOnce(",
-                    "rustParseInteger(",
-                    "rustAndThen(",
-                    "rustIndex(",
-                    "rustFind(",
-                    "rustFilter(",
-                    "rustCollect(",
-                    "rustOkOr(",
-                    "rustOkOrElse(",
-                    "rustOptionUnwrapOrElse(",
-                    "rustOptionAndThen(",
-                    "rustOptionOrElse(",
-                    "rustOptionFilter(",
-                    "rustOptionOr(",
-                    "rustResultUnwrapOrElse(",
-                    "rustResultOrElse(",
-                    "rustOptionMap(",
-                    "rustOptionUnwrap(",
-                    "rustOptionUnwrapOr(",
-                    "rustMap(",
-                    "rustMapErr(",
-                    "rustUnwrap(",
-                    "rustUnwrapOr(",
-                    "rustLen(",
-                    "rustToVec(",
-                ]
-                .iter()
-                .any(|helper| generated.contains(helper))
-                {
+                if !RustRuntimeTs::helpers_used_by(&generated).is_empty() {
                     owner_uses_rust_runtime = true;
                 }
 
@@ -379,6 +334,8 @@ impl TypeScriptBehaviorEmitter {
             }
         };
 
+        let returns_value = return_type != "void";
+
         let return_type = if method.sig.asyncness.is_some() {
             format!("Promise<{return_type}>")
         } else {
@@ -399,7 +356,7 @@ impl TypeScriptBehaviorEmitter {
             ""
         };
 
-        let mut body = emitter.block(&method.block, 4)?;
+        let mut body = emitter.block_with_tail(&method.block, 4, returns_value)?;
 
         types.extend(
             emitter

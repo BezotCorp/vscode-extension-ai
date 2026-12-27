@@ -1,26 +1,18 @@
-use std::{
-    error::Error,
-    path::{Path, PathBuf},
-};
-
 use syn::{Generics, ItemEnum, ItemStruct, ItemType};
 
-use crate::ecosystem_rust::RustSourceContext;
+use crate::{ecosystem_ecmascript::TypeScriptText, ecosystem_rust::RustSourceContext};
 
 pub(crate) enum RustDeclaration {
     Struct {
         item: ItemStruct,
-        source: PathBuf,
         context: RustSourceContext,
     },
     Enum {
         item: ItemEnum,
-        source: PathBuf,
         context: RustSourceContext,
     },
     Alias {
         item: ItemType,
-        source: PathBuf,
         context: RustSourceContext,
     },
 }
@@ -34,22 +26,9 @@ impl RustDeclaration {
         }
     }
 
-    pub(crate) fn source(&self) -> &Path {
-        match self {
-            Self::Struct { source, .. }
-            | Self::Enum { source, .. }
-            | Self::Alias { source, .. } => source,
-        }
-    }
-
-    pub(crate) fn output_stem(&self) -> Result<String, Box<dyn Error>> {
-        self.source()
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .map(ToOwned::to_owned)
-            .ok_or_else(|| {
-                format!("invalid Rust source filename: {}", self.source().display()).into()
-            })
+    /* A type is written to the file named after it, as its behavior is. */
+    pub(crate) fn output_stem(&self) -> String {
+        self.name().snake_case()
     }
 
     pub(crate) fn generics(&self) -> &Generics {

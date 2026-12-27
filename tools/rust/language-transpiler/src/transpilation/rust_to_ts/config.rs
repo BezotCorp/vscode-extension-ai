@@ -41,4 +41,14 @@ impl Config {
     pub(crate) fn crates(&self) -> &[CrateConfiguration] {
         &self.crates
     }
+
+    /* The configured crate whose sources are in this canonical directory. */
+    pub(crate) fn crate_at(&self, source: &Path) -> Option<&CrateConfiguration> {
+        self.crates.iter().find(|candidate| {
+            candidate
+                .source()
+                .canonicalize()
+                .is_ok_and(|candidate| candidate == source)
+        })
+    }
 }

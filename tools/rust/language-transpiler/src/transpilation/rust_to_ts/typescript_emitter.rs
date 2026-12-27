@@ -79,7 +79,7 @@ impl TypeScriptEmitter {
 
         Ok(TypeScriptFile::new(
             name,
-            PathBuf::from(format!("{}.ts", declaration.output_stem()?,)),
+            PathBuf::from(format!("{}.ts", declaration.output_stem(),)),
             content,
             generated.declarations().clone(),
         ))

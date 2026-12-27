@@ -79,6 +79,24 @@ impl RustTypeTranspiledIntoTs {
         }
     }
 
+    pub(crate) fn is_integer(self) -> bool {
+        matches!(
+            self,
+            Self::I8
+                | Self::U8
+                | Self::I16
+                | Self::U16
+                | Self::I32
+                | Self::U32
+                | Self::I64
+                | Self::U64
+                | Self::I128
+                | Self::U128
+                | Self::Isize
+                | Self::Usize
+        )
+    }
+
     /* The TypeScript type that refers to this declaration. */
     pub(crate) fn typescript_type(self) -> TypeScriptType<RustTypeTranspiledIntoTs> {
         TypeScriptType::<RustTypeTranspiledIntoTs>::declared(self.typescript_name(), self)

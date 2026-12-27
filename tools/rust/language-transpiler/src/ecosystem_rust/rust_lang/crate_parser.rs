@@ -40,7 +40,7 @@ impl<'a> CrateParser<'a> {
 
             let context = RustSourceContext::from_items(&syntax.items);
 
-            self.collect_items(syntax.items, &source_path, &context, &mut declarations);
+            self.collect_items(syntax.items, &context, &mut declarations);
         }
 
         let mut names = BTreeSet::new();
@@ -55,7 +55,7 @@ impl<'a> CrateParser<'a> {
                 );
             }
 
-            let stem = declaration.output_stem()?;
+            let stem = declaration.output_stem();
 
             if !stems.insert(stem.clone()) {
                 return Err(format!("multiple public Rust types would generate {stem}.ts").into());
@@ -68,7 +68,6 @@ impl<'a> CrateParser<'a> {
     fn collect_items(
         &self,
         items: Vec<Item>,
-        source: &Path,
         context: &RustSourceContext,
         output: &mut Vec<RustDeclaration>,
     ) {
@@ -79,7 +78,6 @@ impl<'a> CrateParser<'a> {
                 {
                     output.push(RustDeclaration::Struct {
                         item,
-                        source: source.to_path_buf(),
                         context: context.clone(),
                     });
                 }
@@ -89,7 +87,6 @@ impl<'a> CrateParser<'a> {
                 {
                     output.push(RustDeclaration::Enum {
                         item,
-                        source: source.to_path_buf(),
                         context: context.clone(),
                     });
                 }
@@ -99,14 +96,13 @@ impl<'a> CrateParser<'a> {
                 {
                     output.push(RustDeclaration::Alias {
                         item,
-                        source: source.to_path_buf(),
                         context: context.clone(),
                     });
                 }
 
                 Item::Mod(item) => {
                     if let Some((_, nested)) = item.content {
-                        self.collect_items(nested, source, context, output);
+                        self.collect_items(nested, context, output);
                     }
                 }
 

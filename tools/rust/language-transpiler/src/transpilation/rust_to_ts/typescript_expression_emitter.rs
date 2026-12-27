@@ -60,7 +60,8 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         self.block_with_tail(block, indent, true)
     }
 
-    fn block_with_tail(
+    /* `return_tail` is false for the body of a function that returns nothing. */
+    pub(crate) fn block_with_tail(
         &mut self,
         block: &syn::Block,
         indent: usize,
@@ -197,8 +198,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 }
 
                 if let Lit::Int(value) = &expression.lit
-                    && (RustInteger::parse(value.suffix()).is_some()
-                        || matches!(value.suffix(), "usize" | "isize"))
+                    && (RustInteger::names_integer_type(value.suffix()))
                 {
                     return self.integer_constructor(
                         value.suffix(),
@@ -370,9 +370,9 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                     "checked_add" | "checked_sub" | "checked_mul" | "checked_div"
                     | "checked_rem"
-                        if receiver_kind.as_deref().is_some_and(|name| {
-                            RustInteger::parse(name).is_some() || matches!(name, "usize" | "isize")
-                        }) =>
+                        if receiver_kind
+                            .as_deref()
+                            .is_some_and(|name| RustInteger::names_integer_type(name)) =>
                     {
                         if arguments.len() != 1 {
                             return Err("checked arithmetic requires one argument".into());
@@ -986,8 +986,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     .and_then(syn::Type::type_name);
 
                 if let Some(name) = name.as_deref() {
-                    let integer =
-                        RustInteger::parse(name).is_some() || matches!(name, "usize" | "isize");
+                    let integer = RustInteger::names_integer_type(name);
 
                     if integer && matches!(unary.op, UnOp::Neg(_) | UnOp::Not(_)) {
                         let numeric_type = RustTypeTranspiledIntoTs::from_rust_ident(name)
@@ -1259,8 +1258,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     .ok_or("cannot resolve Rust cast destination type")?;
 
                 if matches!(destination.as_str(), "f32" | "f64") {
-                    let integer = RustInteger::parse(&source).is_some()
-                        || matches!(source.as_str(), "usize" | "isize");
+                    let integer = RustInteger::names_integer_type(&source);
                     let float = matches!(source.as_str(), "f32" | "f64");
 
                     if !integer && !float {
@@ -1284,15 +1282,11 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     return Ok(format!("f32.{operation}({value})"));
                 }
 
-                if RustInteger::parse(&destination).is_none()
-                    && !matches!(destination.as_str(), "usize" | "isize")
-                {
+                if !RustInteger::names_integer_type(&destination) {
                     return Err(format!("unsupported Rust cast destination: {destination}").into());
                 }
 
-                let operation = if RustInteger::parse(&source).is_some()
-                    || matches!(source.as_str(), "usize" | "isize")
-                {
+                let operation = if RustInteger::names_integer_type(&source) {
                     "castInteger"
                 } else {
                     match source.as_str() {
@@ -1927,7 +1921,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             return Ok(None);
         };
 
-        if RustInteger::parse(name).is_none() && !matches!(name.as_str(), "usize" | "isize") {
+        if !RustInteger::names_integer_type(name) {
             return Ok(None);
         }
 
@@ -1973,9 +1967,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 return Err("cannot resolve Rust shift result type".into());
             }
 
-            if right_type.as_deref().is_some_and(|name| {
-                RustInteger::parse(name).is_none() && !matches!(name, "usize" | "isize")
-            }) {
+            if right_type
+                .as_deref()
+                .is_some_and(|name| !RustInteger::names_integer_type(name))
+            {
                 return Err("Rust shift requires an integer operand".into());
             }
         } else if let (Some(left), Some(right)) = (&left_type, &right_type)

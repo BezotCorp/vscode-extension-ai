@@ -7,8 +7,9 @@ use std::{
 use syn::Item;
 
 use crate::{
-    generated_directory::GeneratedDirectory, language_mappings::RustTypeTranspiledIntoTs,
-    projection::Projection, transpilation::TranspiledPackage,
+    ecosystem_rust::RustDeclaration, generated_directory::GeneratedDirectory,
+    language_mappings::RustTypeTranspiledIntoTs, projection::Projection,
+    transpilation::TranspiledPackage,
 };
 
 /* What the package being transpiled gets from the packages it depends on. */
@@ -73,19 +74,53 @@ impl LinkedDependencies {
         &self.packages
     }
 
-    pub(crate) fn type_modules(&self) -> &BTreeMap<String, String> {
-        &self.type_modules
-    }
-
     pub(crate) fn package_declaring(&self, strict_type: RustTypeTranspiledIntoTs) -> Option<&str> {
         self.strict_types.get(&strict_type).map(String::as_str)
     }
 
-    pub(crate) fn all_items(&self) -> Vec<Item> {
-        self.semantic_items
+    /* The imported types together with those the package declares itself. */
+    pub(crate) fn known_types(
+        &self,
+        declarations: &[RustDeclaration],
+    ) -> Result<BTreeMap<String, String>, Box<dyn Error>> {
+        let mut known_types = self.type_modules.clone();
+
+        for declaration in declarations {
+            let name = declaration.name();
+            let module = format!("./{}", declaration.output_stem());
+
+            if known_types.insert(name.clone(), module).is_some() {
+                return Err(format!("ambiguous local Rust type: {name}").into());
+            }
+        }
+
+        Ok(known_types)
+    }
+
+    /* The items of the whole package graph, whose type names must be unique. */
+    pub(crate) fn all_items(&self) -> Result<Vec<Item>, Box<dyn Error>> {
+        let items: Vec<Item> = self
+            .semantic_items
             .values()
             .flat_map(|items| items.iter().cloned())
-            .collect()
+            .collect();
+
+        let mut declared_names = BTreeSet::new();
+
+        for item in &items {
+            let name = match item {
+                Item::Struct(item) => item.ident.to_string(),
+                Item::Enum(item) => item.ident.to_string(),
+                Item::Type(item) => item.ident.to_string(),
+                _ => continue,
+            };
+
+            if !declared_names.insert(name.clone()) {
+                return Err(format!("ambiguous Rust type in package graph: {name}").into());
+            }
+        }
+
+        Ok(items)
     }
 
     /* The finished package keeps its dependencies' directories and items. */
