@@ -366,21 +366,17 @@ impl Transpiler {
             ),
         ));
 
+        let typescript_package =
+            TypeScriptPackage::new(&package, configuration, runtime, &dependencies, composite);
+
         projections.push(Projection::new(
             "package.json",
-            TypeScriptPackage::package_json(
-                &package,
-                runtime,
-                configuration.output(),
-                configuration.publish(),
-                configuration.package_name(),
-                &dependencies,
-            )?,
+            typescript_package.package_json()?,
         ));
 
         projections.push(Projection::new(
             "tsconfig.json",
-            TypeScriptPackage::tsconfig_json(runtime, &dependencies, composite)?,
+            typescript_package.tsconfig_json()?,
         ));
 
         projections.sort_by(|left, right| left.relative_path().cmp(right.relative_path()));

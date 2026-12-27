@@ -1,7 +1,9 @@
-use std::{fs, path::Path};
+use std::{error::Error, fs, path::Path};
 
 use serde::Deserialize;
 use serde_json::Value;
+
+use crate::typescript_type::TypeScriptType;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -70,6 +72,61 @@ impl TypeScriptRuntime {
             Self::Node => Some(("@types/node", "*")),
             Self::Bun => Some(("@types/bun", "*")),
             Self::Deno | Self::Browser | Self::Generic => None,
+        }
+    }
+
+    pub(crate) fn compiler_types(self) -> &'static [&'static str] {
+        match self {
+            Self::Node | Self::Bun => &["node"],
+            Self::Deno | Self::Browser | Self::Generic => &[],
+        }
+    }
+
+    pub(crate) fn tcp_listener(self) -> Result<TypeScriptType, Box<dyn Error>> {
+        match self {
+            Self::Node => Ok(TypeScriptType::external(
+                "./node_runtime",
+                "NodeTcpListener",
+                "NodeTcpListener",
+            )),
+
+            Self::Bun => Ok(TypeScriptType::external(
+                "node:net",
+                "Server as BunTcpListener",
+                "BunTcpListener",
+            )),
+
+            Self::Deno => Ok(TypeScriptType::raw("Deno.TcpListener")),
+
+            Self::Browser => Err("TcpListener has no native browser equivalent".into()),
+
+            Self::Generic => {
+                Err("cannot map TcpListener without a detected TypeScript runtime".into())
+            }
+        }
+    }
+
+    pub(crate) fn tcp_stream(self) -> Result<TypeScriptType, Box<dyn Error>> {
+        match self {
+            Self::Node => Ok(TypeScriptType::external(
+                "node:net",
+                "Socket as NodeTcpStream",
+                "NodeTcpStream",
+            )),
+
+            Self::Bun => Ok(TypeScriptType::external(
+                "node:net",
+                "Socket as BunTcpStream",
+                "BunTcpStream",
+            )),
+
+            Self::Deno => Ok(TypeScriptType::raw("Deno.TcpConn")),
+
+            Self::Browser => Err("TcpStream has no native browser equivalent".into()),
+
+            Self::Generic => {
+                Err("cannot map TcpStream without a detected TypeScript runtime".into())
+            }
         }
     }
 

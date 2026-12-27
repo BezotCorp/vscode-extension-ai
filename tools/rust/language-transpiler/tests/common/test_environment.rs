@@ -54,10 +54,17 @@ impl TestEnvironment {
     }
 
     pub fn build_typescript(&self, package: &str) {
-        let executable = if cfg!(windows) { "pnpm.cmd" } else { "pnpm" };
+        let executable = if cfg!(windows) { "tsc.cmd" } else { "tsc" };
+
+        let executable = self
+            .path("node_modules")
+            .join(".bin")
+            .join(executable)
+            .canonicalize()
+            .expect("cannot locate installed TypeScript compiler");
 
         let output = Command::new(executable)
-            .args(["exec", "tsc", "--build"])
+            .args(["--build", "tsconfig.json"])
             .current_dir(self.path(package))
             .output()
             .expect("cannot build generated TypeScript");
@@ -73,19 +80,53 @@ impl TestEnvironment {
             .expect("cannot execute generated JavaScript")
     }
 
-    pub fn link_generated_package(&self, package: &str, name: &str) {
-        let source = self.path(package);
-        let destination = self.path("generated/node_modules").join(name);
+    pub fn link_generated_dependencies(&self, package: &str) {
+        let package_root = self.path(package);
 
-        fs::create_dir_all(destination.parent().unwrap())
-            .expect("cannot create generated dependency directory");
+        let manifest: Value = serde_json::from_str(&self.read(&format!("{package}/package.json")))
+            .expect("cannot parse generated package manifest");
 
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&source, &destination).expect("cannot link generated package");
+        let Some(dependencies) = manifest.get("dependencies").and_then(Value::as_object) else {
+            return;
+        };
 
-        #[cfg(windows)]
-        std::os::windows::fs::symlink_dir(&source, &destination)
-            .expect("cannot link generated package");
+        for (name, dependency) in dependencies {
+            let dependency = dependency.as_str().expect("invalid generated dependency");
+
+            let Some(relative) = dependency.strip_prefix("link:") else {
+                assert!(
+                    !dependency.starts_with("file:"),
+                    "generated local dependency must use a symbolic link",
+                );
+                continue;
+            };
+
+            let source = package_root
+                .join(relative)
+                .canonicalize()
+                .expect("cannot resolve generated dependency");
+
+            let source_manifest: Value = serde_json::from_str(
+                &fs::read_to_string(source.join("package.json"))
+                    .expect("cannot read dependency manifest"),
+            )
+            .expect("cannot parse dependency manifest");
+
+            assert_eq!(source_manifest["name"].as_str(), Some(name.as_str()),);
+
+            let destination = package_root.join("node_modules").join(name);
+
+            fs::create_dir_all(destination.parent().unwrap())
+                .expect("cannot create generated dependency directory");
+
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&source, &destination)
+                .expect("cannot link generated package");
+
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_dir(&source, &destination)
+                .expect("cannot link generated package");
+        }
     }
 
     pub fn path(&self, relative: &str) -> PathBuf {

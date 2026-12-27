@@ -1,21 +1,43 @@
-use std::{collections::BTreeMap, error::Error, fs, path::Path};
+use std::{collections::BTreeMap, error::Error, fs};
 
 use serde_json::{Map, Value, json};
 
-use crate::{cargo_package::CargoPackage, typescript_runtime::TypeScriptRuntime};
+use crate::{
+    cargo_package::CargoPackage, crate_configuration::CrateConfiguration,
+    typescript_runtime::TypeScriptRuntime,
+};
 
-pub(crate) struct TypeScriptPackage;
+pub(crate) struct TypeScriptPackage<'a> {
+    package: &'a CargoPackage,
+    configuration: &'a CrateConfiguration,
+    runtime: TypeScriptRuntime,
+    dependencies: &'a BTreeMap<String, String>,
+    composite: bool,
+}
 
-impl TypeScriptPackage {
-    pub(crate) fn package_json(
-        package: &CargoPackage,
+impl<'a> TypeScriptPackage<'a> {
+    pub(crate) fn new(
+        package: &'a CargoPackage,
+        configuration: &'a CrateConfiguration,
         runtime: TypeScriptRuntime,
-        output: &Path,
-        publish: bool,
-        package_name: Option<&str>,
-        dependencies: &BTreeMap<String, String>,
-    ) -> Result<String, Box<dyn Error>> {
-        let generated_name = package_name
+        dependencies: &'a BTreeMap<String, String>,
+        composite: bool,
+    ) -> Self {
+        Self {
+            package,
+            configuration,
+            runtime,
+            dependencies,
+            composite,
+        }
+    }
+
+    pub(crate) fn package_json(&self) -> Result<String, Box<dyn Error>> {
+        let package = self.package;
+
+        let generated_name = self
+            .configuration
+            .package_name()
             .map(str::to_owned)
             .unwrap_or_else(|| format!("@generated/{}", package.name()));
 
@@ -25,10 +47,13 @@ impl TypeScriptPackage {
 
         root.insert(
             "version".to_owned(),
-            Value::String(Self::existing_version(output)?),
+            Value::String(self.existing_version()?),
         );
 
-        root.insert("private".to_owned(), Value::Bool(!publish));
+        root.insert(
+            "private".to_owned(),
+            Value::Bool(!self.configuration.publish()),
+        );
 
         if package.kind().has_library() {
             root.insert(
@@ -74,7 +99,11 @@ impl TypeScriptPackage {
         root.insert(
             "scripts".to_owned(),
             json!({
-                "build": "tsc -p .",
+                "build": if self.dependencies.is_empty() {
+                    "tsc -p ."
+                } else {
+                    "tsc --build"
+                },
                 "check": "tsc -p . --noEmit"
             }),
         );
@@ -88,12 +117,12 @@ impl TypeScriptPackage {
 
         let mut package_dependencies = Map::new();
 
-        if let Some((name, version)) = runtime.type_dependency() {
+        if let Some((name, version)) = self.runtime.type_dependency() {
             package_dependencies.insert(name.to_owned(), json!(version));
         }
 
-        for (name, dependency) in dependencies {
-            package_dependencies.insert(name.clone(), json!(format!("file:{dependency}")));
+        for (name, dependency) in self.dependencies {
+            package_dependencies.insert(name.clone(), json!(format!("link:{dependency}")));
         }
 
         if !package_dependencies.is_empty() {
@@ -109,7 +138,7 @@ impl TypeScriptPackage {
                 "sourcePackage": package.name(),
                 "cargoTargetKind": package.kind().as_str(),
                 "cargoBinaries": package.binaries(),
-                "runtime": runtime.as_str()
+                "runtime": self.runtime.as_str()
             }),
         );
 
@@ -124,8 +153,8 @@ impl TypeScriptPackage {
      * of the Cargo crate: regeneration keeps the version already
      * present in the output package.json.
      */
-    fn existing_version(output: &Path) -> Result<String, Box<dyn Error>> {
-        let path = output.join("package.json");
+    fn existing_version(&self) -> Result<String, Box<dyn Error>> {
+        let path = self.configuration.output().join("package.json");
 
         let content = match fs::read_to_string(&path) {
             Ok(content) => content,
@@ -145,16 +174,7 @@ impl TypeScriptPackage {
             .ok_or_else(|| format!("missing package version in {}", path.display()).into())
     }
 
-    pub(crate) fn tsconfig_json(
-        runtime: TypeScriptRuntime,
-        dependencies: &BTreeMap<String, String>,
-        composite: bool,
-    ) -> Result<String, Box<dyn Error>> {
-        let types: &[&str] = match runtime {
-            TypeScriptRuntime::Node | TypeScriptRuntime::Bun => &["node"],
-            _ => &[],
-        };
-
+    pub(crate) fn tsconfig_json(&self) -> Result<String, Box<dyn Error>> {
         let mut configuration = json!({
             "compilerOptions": {
                 "target": "ES2026",
@@ -166,18 +186,19 @@ impl TypeScriptPackage {
                 "declaration": true,
                 "sourceMap": true,
                 "skipLibCheck": true,
-                "types": types
+                "types": self.runtime.compiler_types()
             },
             "include": ["src"]
         });
 
-        if composite {
+        if self.composite {
             configuration["compilerOptions"]["composite"] = json!(true);
             configuration["compilerOptions"]["tsBuildInfoFile"] = json!("./dist/.tsbuildinfo");
         }
 
-        if !dependencies.is_empty() {
-            let paths = dependencies
+        if !self.dependencies.is_empty() {
+            let paths = self
+                .dependencies
                 .iter()
                 .map(|(name, path)| (name.clone(), json!([format!("{path}/src/index.ts")])))
                 .collect::<Map<String, Value>>();
@@ -185,7 +206,7 @@ impl TypeScriptPackage {
             configuration["compilerOptions"]["paths"] = Value::Object(paths);
 
             configuration["references"] = json!(
-                dependencies
+                self.dependencies
                     .values()
                     .map(|path| { json!({ "path": path }) })
                     .collect::<Vec<_>>()

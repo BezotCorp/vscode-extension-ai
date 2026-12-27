@@ -30,11 +30,20 @@ fn generates_order_management_workspace() {
     assert!(domain.contains("OrderLine"));
     assert!(application.contains("OrderRepository"));
 
+    for package in ["domain", "application", "cli"] {
+        environment.link_generated_dependencies(&format!("generated/{package}"));
+    }
+
     environment.build_typescript("generated/cli");
 
-    environment.link_generated_package("generated/domain", "@generated/order-domain");
-
-    environment.link_generated_package("generated/application", "@generated/order-application");
+    for package in ["domain", "application", "cli"] {
+        assert!(
+            environment
+                .path(&format!("generated/{package}/dist/index.js"))
+                .is_file(),
+            "missing compiled package: {package}",
+        );
+    }
 
     let output = environment.execute_node(
         "generated/cli",
