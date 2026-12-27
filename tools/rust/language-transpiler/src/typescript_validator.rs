@@ -20,39 +20,19 @@ impl TypeScriptValidator {
             TypeScriptRuntime::Node
             | TypeScriptRuntime::Bun
             | TypeScriptRuntime::Browser
-            | TypeScriptRuntime::Generic => Self::validate_tsc(package_root, runtime),
+            | TypeScriptRuntime::Generic => Self::validate_tsc(package_root),
         }
     }
 
-    fn validate_tsc(package_root: &Path, runtime: TypeScriptRuntime) -> Result<(), Box<dyn Error>> {
+    fn validate_tsc(package_root: &Path) -> Result<(), Box<dyn Error>> {
         let executable = Self::find_tsc(package_root).ok_or(
             "TypeScript validation requires tsc, but no existing tsc executable was found",
         )?;
 
-        let entry = Path::new("src").join("index.ts");
-
-        let mut command = Command::new(executable);
-
-        command
-            .arg("--ignoreConfig")
+        let output = Command::new(executable)
+            .arg("--project")
+            .arg("tsconfig.json")
             .arg("--noEmit")
-            .arg("--strict")
-            .arg("--skipLibCheck")
-            .arg("--target")
-            .arg("ES2022")
-            .arg("--module")
-            .arg("ESNext")
-            .arg("--moduleResolution")
-            .arg("Bundler")
-            .arg("--allowImportingTsExtensions")
-            .arg("true");
-
-        if matches!(runtime, TypeScriptRuntime::Node | TypeScriptRuntime::Bun) {
-            command.arg("--types").arg("node");
-        }
-
-        let output = command
-            .arg(&entry)
             .current_dir(package_root)
             .output()
             .map_err(|error| {

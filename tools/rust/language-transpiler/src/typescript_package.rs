@@ -24,7 +24,7 @@ impl TypeScriptPackage {
 
         root.insert(
             "version".to_owned(),
-            Value::String(Self::existing_version(output)),
+            Value::String(Self::existing_version(output)?),
         );
 
         root.insert("private".to_owned(), Value::Bool(!publish));
@@ -98,17 +98,25 @@ impl TypeScriptPackage {
      * of the Cargo crate: regeneration keeps the version already
      * present in the output package.json.
      */
-    fn existing_version(output: &Path) -> String {
-        fs::read_to_string(output.join("package.json"))
-            .ok()
-            .and_then(|content| serde_json::from_str::<Value>(&content).ok())
-            .and_then(|package| {
-                package
-                    .get("version")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| "0.1.0".to_owned())
+    fn existing_version(output: &Path) -> Result<String, Box<dyn Error>> {
+        let path = output.join("package.json");
+
+        let content = match fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok("0.1.0".to_owned());
+            }
+            Err(error) => return Err(error.into()),
+        };
+
+        let package: Value = serde_json::from_str(&content)?;
+
+        package
+            .get("version")
+            .and_then(Value::as_str)
+            .filter(|version| !version.trim().is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| format!("missing package version in {}", path.display()).into())
     }
 
     pub(crate) fn tsconfig_json(runtime: TypeScriptRuntime) -> Result<String, Box<dyn Error>> {
@@ -121,9 +129,9 @@ impl TypeScriptPackage {
             "{}\n",
             serde_json::to_string_pretty(&json!({
                 "compilerOptions": {
-                    "target": "ES2022",
-                    "module": "Node16",
-                    "moduleResolution": "Node16",
+                    "target": "ES2026",
+                    "module": "NodeNext",
+                    "moduleResolution": "NodeNext",
                     "outDir": "dist",
                     "rootDir": "src",
                     "strict": true,

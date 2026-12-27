@@ -1,6 +1,15 @@
-use std::{collections::BTreeSet, error::Error, fs, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    error::Error,
+    fs,
+    io::ErrorKind,
+    path::{Component, Path, PathBuf},
+};
 
-use crate::projection::Projection;
+use crate::{
+    projection::Projection, typescript_runtime::TypeScriptRuntime,
+    typescript_validator::TypeScriptValidator,
+};
 
 pub(crate) struct GeneratedDirectory {
     root: PathBuf,
@@ -17,11 +26,17 @@ impl GeneratedDirectory {
         }
     }
 
-    pub(crate) fn generate(&self) -> Result<(), Box<dyn Error>> {
-        fs::create_dir_all(&self.root)?;
-
+    pub(crate) fn generate(&self, runtime: TypeScriptRuntime) -> Result<(), Box<dyn Error>> {
         let previous = self.previous_files()?;
         let expected = self.expected_files();
+
+        self.validate_paths(&previous, &expected)?;
+
+        fs::create_dir_all(&self.root)?;
+
+        self.validate_projections(runtime)?;
+
+        self.validate_paths(&previous, &expected)?;
 
         let mut written = 0usize;
         let mut unchanged = 0usize;
@@ -65,11 +80,13 @@ impl GeneratedDirectory {
         let previous = self.previous_files()?;
         let expected = self.expected_files();
 
+        self.validate_paths(&previous, &expected)?;
+
         let mut differences = BTreeSet::new();
 
         for projection in &self.projections {
             if !projection.synchronized(&self.root) {
-                differences.insert(projection.relative_path().display().to_string());
+                differences.insert(Self::manifest_entry(projection.relative_path()));
             }
         }
 
@@ -101,26 +118,180 @@ impl GeneratedDirectory {
         .into())
     }
 
+    fn validate_projections(&self, runtime: TypeScriptRuntime) -> Result<(), Box<dyn Error>> {
+        let directory = self.create_validation_directory()?;
+
+        let validation = (|| -> Result<(), Box<dyn Error>> {
+            for projection in &self.projections {
+                projection.write(&directory)?;
+            }
+
+            TypeScriptValidator::validate(&directory, runtime)
+        })();
+
+        let cleanup = fs::remove_dir_all(&directory);
+
+        match (validation, cleanup) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) => Err(error),
+            (Ok(()), Err(error)) => Err(format!(
+                "cannot remove validation directory {}: {error}",
+                directory.display(),
+            )
+            .into()),
+            (Err(validation_error), Err(cleanup_error)) => Err(format!(
+                "{validation_error}; cannot remove validation directory {}: {cleanup_error}",
+                directory.display(),
+            )
+            .into()),
+        }
+    }
+
+    fn create_validation_directory(&self) -> Result<PathBuf, Box<dyn Error>> {
+        let process_id = std::process::id();
+
+        for index in 0..1024 {
+            let directory = self.root.join(format!(
+                ".language-transpiler-validation-{process_id}-{index}"
+            ));
+
+            match fs::create_dir(&directory) {
+                Ok(()) => return Ok(directory),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+
+        Err("cannot allocate a TypeScript validation directory".into())
+    }
+
+    fn manifest_entry(path: &Path) -> String {
+        path.display().to_string().replace('\\', "/")
+    }
+
     fn expected_files(&self) -> BTreeSet<String> {
         self.projections
             .iter()
-            .map(|projection| projection.relative_path().display().to_string())
+            .map(|projection| Self::manifest_entry(projection.relative_path()))
             .collect()
     }
 
     fn previous_files(&self) -> Result<BTreeSet<String>, Box<dyn Error>> {
         let path = self.root.join(Self::MANIFEST);
 
-        if !path.exists() {
-            return Ok(BTreeSet::new());
+        self.validate_path(Path::new(Self::MANIFEST))?;
+
+        let content = match fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(BTreeSet::new());
+            }
+            Err(error) => return Err(error.into()),
+        };
+
+        let mut files = BTreeSet::new();
+
+        for line in content.lines() {
+            if line.is_empty() {
+                continue;
+            }
+
+            let normalized = line.replace('\\', "/");
+
+            self.validate_generated_path(Path::new(&normalized))?;
+
+            if !files.insert(normalized) {
+                return Err(format!("duplicate generated path: {line}").into());
+            }
         }
 
-        Ok(fs::read_to_string(path)?
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(ToOwned::to_owned)
-            .collect())
+        Ok(files)
+    }
+
+    fn validate_paths(
+        &self,
+        previous: &BTreeSet<String>,
+        expected: &BTreeSet<String>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.validate_path(Path::new(Self::MANIFEST))?;
+
+        if expected.len() != self.projections.len() {
+            return Err("duplicate generated projection paths".into());
+        }
+
+        for path in previous.union(expected) {
+            self.validate_generated_path(Path::new(path))?;
+        }
+
+        Ok(())
+    }
+
+    fn validate_generated_path(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+        let entry = Self::manifest_entry(path);
+
+        if entry.split('/').any(|component| {
+            component.is_empty()
+                || component == "."
+                || component == ".."
+                || component.contains(':')
+                || component.chars().any(char::is_control)
+        }) {
+            return Err(format!("invalid generated path: {entry}").into());
+        }
+
+        let allowed = path == Path::new("package.json")
+            || path == Path::new("tsconfig.json")
+            || (path.starts_with("src")
+                && path.extension().is_some_and(|extension| extension == "ts"));
+
+        if !allowed {
+            return Err(format!("invalid generated path: {}", path.display()).into());
+        }
+
+        self.validate_path(path)
+    }
+
+    fn validate_path(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+        if path.as_os_str().is_empty()
+            || path
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(format!("unsafe generated path: {}", path.display()).into());
+        }
+
+        let mut current = self.root.clone();
+
+        Self::validate_existing_path(&current, true)?;
+
+        let mut components = path.components().peekable();
+
+        while let Some(component) = components.next() {
+            current.push(component.as_os_str());
+
+            Self::validate_existing_path(&current, components.peek().is_some())?;
+        }
+
+        Ok(())
+    }
+
+    fn validate_existing_path(path: &Path, directory: bool) -> Result<(), Box<dyn Error>> {
+        match fs::symlink_metadata(path) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink()
+                    || (directory && !metadata.is_dir())
+                    || (!directory && !metadata.is_file())
+                {
+                    return Err(
+                        format!("unsafe generated filesystem entry: {}", path.display(),).into(),
+                    );
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+
+        Ok(())
     }
 
     fn manifest_content(&self) -> String {

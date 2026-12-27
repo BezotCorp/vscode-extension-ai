@@ -1,0 +1,9 @@
+[package]
+name = "test-environment-preparer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+uuid = { version = "1.30.0", features = ["serde", "v7"] }

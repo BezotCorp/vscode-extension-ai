@@ -9,7 +9,7 @@ use crate::{
     rust_target_info::RustTargetInfo, rust_type_transpiled_into_ts::RustTypeTranspiledIntoTs,
     typescript_behavior_emitter::TypeScriptBehaviorEmitter, typescript_emitter::TypeScriptEmitter,
     typescript_node_runtime::TypeScriptNodeRuntime, typescript_package::TypeScriptPackage,
-    typescript_rust_runtime::TypeScriptRustRuntime, typescript_validator::TypeScriptValidator,
+    typescript_rust_runtime::TypeScriptRustRuntime,
 };
 
 pub(crate) struct Transpiler {
@@ -42,20 +42,9 @@ impl Transpiler {
                 }
             };
 
-            if let Err(error) = generated_directory.generate() {
+            if let Err(error) = generated_directory.generate(configuration.runtime()) {
                 failures.push(format!(
                     "{}: generation failed: {error}",
-                    configuration.source().display(),
-                ));
-
-                continue;
-            }
-
-            let runtime = configuration.runtime();
-
-            if let Err(error) = TypeScriptValidator::validate(configuration.output(), runtime) {
-                failures.push(format!(
-                    "{}: TypeScript validation failed: {error}",
                     configuration.source().display(),
                 ));
             }

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "01a2b4f5-d787-7a94-a5ff-46d2089c2a1a",
+    "name": "Product catalog",
+    "description": "Standalone Rust library for managing products, prices and stock.",
+    "arguments": ["rust", "cargo", "library"],
+    "path": "rust/cargo/product-catalog"
+  },
+  {
+    "id": "01a2b4f5-d787-7f2e-9d43-4dff5b75c8bd",
+    "name": "Inventory manager",
+    "description": "Standalone Rust executable for managing inventory operations.",
+    "arguments": ["rust", "cargo", "binary"],
+    "path": "rust/cargo/inventory-manager"
+  },
+  {
+    "id": "01a2b4f5-d787-7209-846f-f00e12a18ab0",
+    "name": "Order management",
+    "description": "Cargo workspace containing a domain library, an application library and an executable.",
+    "arguments": ["rust", "cargo", "workspace"],
+    "path": "rust/cargo/order-management"
+  }
+]

@@ -23,6 +23,7 @@ impl CargoPackage {
             .arg("--format-version")
             .arg("1")
             .arg("--no-deps")
+            .arg("--locked")
             .arg("--manifest-path")
             .arg(&manifest)
             .output()
