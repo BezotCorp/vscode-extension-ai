@@ -3,6 +3,7 @@ use std::{collections::BTreeSet, error::Error};
 use crate::{
     rust_expression_types::RustExpressionTypes,
     rust_type_transpiled_into_ts::RustTypeTranspiledIntoTs,
+    typescript_identifiers::TypeScriptIdentifiers,
 };
 
 use quote::ToTokens;
@@ -12,17 +13,36 @@ pub(crate) struct TypeScriptExpressionEmitter<'a> {
     owner: Option<String>,
     temporary_index: usize,
     expression_types: RustExpressionTypes<'a>,
+    identifiers: TypeScriptIdentifiers,
     numeric_types: BTreeSet<RustTypeTranspiledIntoTs>,
 }
 
 impl<'a> TypeScriptExpressionEmitter<'a> {
     pub(crate) fn new(owner: String, items: &'a [syn::Item], signature: &syn::Signature) -> Self {
+        let mut identifiers = TypeScriptIdentifiers::default();
+
+        for input in &signature.inputs {
+            if let syn::FnArg::Typed(argument) = input
+                && let Pat::Ident(identifier) = argument.pat.as_ref()
+            {
+                identifiers.declare(&identifier.ident.to_string());
+            }
+        }
+
         Self {
             expression_types: RustExpressionTypes::new(items, owner.clone(), signature),
+            identifiers,
             owner: Some(owner),
             temporary_index: 0,
             numeric_types: BTreeSet::new(),
         }
+    }
+
+    pub(crate) fn parameter_name(&self, source: &str) -> String {
+        self.identifiers
+            .binding(source)
+            .unwrap_or_else(|| TypeScriptIdentifiers::source_name(source))
+            .to_owned()
     }
 
     pub(crate) fn numeric_types(&self) -> &BTreeSet<RustTypeTranspiledIntoTs> {
@@ -46,6 +66,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         let mut output = String::new();
 
         let bindings = self.expression_types.bindings();
+        let identifiers = self.identifiers.bindings();
         let statement_count = block.stmts.len();
 
         for (index, statement) in block.stmts.iter().enumerate() {
@@ -57,6 +78,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         }
 
         self.expression_types.restore_bindings(bindings);
+        self.identifiers.restore_bindings(identifiers);
 
         Ok(output)
     }
@@ -78,7 +100,9 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 }
 
                 let Some(init) = &local.init else {
-                    let pattern = Self::pattern(&local.pat)?;
+                    let pattern = self.pattern(&local.pat)?;
+
+                    self.expression_types.bind(&local.pat, None);
 
                     return Ok(format!("{pad}let {pattern};\n"));
                 };
@@ -87,11 +111,11 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     return self.let_else_statement(&local.pat, &init.expr, diverge, indent);
                 }
 
-                let pattern = Self::pattern(&local.pat)?;
-
                 let inferred = self.expression_types.infer(&init.expr);
 
                 let value = self.expression(&init.expr, indent)?;
+
+                let pattern = self.pattern(&local.pat)?;
 
                 self.expression_types.bind(&local.pat, inferred);
 
@@ -616,7 +640,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                     _ => Ok(format!(
                         "{receiver}.{}({})",
-                        Self::identifier(&method,),
+                        TypeScriptIdentifiers::method_name(&method,),
                         arguments.join(", "),
                     )),
                 }
@@ -641,7 +665,11 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                          * Rust field names are part of the projected
                          * data shape. Do not silently camelCase them.
                          */
-                        Ok(format!("{base}.{}", name,))
+                        let name = self
+                            .expression_types
+                            .field_name(&field.base, &name.to_string());
+
+                        Ok(format!("{base}.{name}"))
                     }
 
                     Member::Unnamed(index) => Ok(format!("{base}[{}]", index.index,)),
@@ -816,7 +844,9 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     .iter()
                     .map(|field| {
                         let name = match &field.member {
-                            Member::Named(name) => name.to_string(),
+                            Member::Named(name) => {
+                                TypeScriptIdentifiers::source_name(&name.to_string()).to_owned()
+                            }
 
                             Member::Unnamed(index) => index.index.to_string(),
                         };
@@ -882,6 +912,9 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             }
 
             Expr::Closure(closure) => {
+                let bindings = self.expression_types.bindings();
+                let identifiers = self.identifiers.bindings();
+
                 let parameters = closure
                     .inputs
                     .iter()
@@ -893,14 +926,19 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                                 Pat::Tuple(tuple) if tuple.elems.is_empty()
                             )
                         {
-                            Ok(format!("_unused{index}"))
+                            Ok(self.identifiers.declare(&format!("__rust_unused_{index}")))
                         } else {
-                            Self::pattern(pattern)
+                            self.expression_types.bind(pattern, None);
+
+                            self.pattern(pattern)
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
                 let body = self.expression(&closure.body, indent)?;
+
+                self.expression_types.restore_bindings(bindings);
+                self.identifiers.restore_bindings(identifiers);
 
                 if body.contains("__rust_result.take(") {
                     return Err(
@@ -937,6 +975,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         let pad = " ".repeat(indent);
 
         let bindings = self.expression_types.bindings();
+        let identifiers = self.identifiers.bindings();
 
         let (prefix, condition, declarations) = if let Expr::Let(pattern) = expression.cond.as_ref()
         {
@@ -965,6 +1004,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         let then_body = self.block_with_tail(&expression.then_branch, indent + 2, return_tail)?;
 
         self.expression_types.restore_bindings(bindings);
+        self.identifiers.restore_bindings(identifiers);
 
         let mut output = format!("{prefix}{pad}if ({condition}) {{\n");
 
@@ -979,13 +1019,20 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         if let Some((_, alternate)) = &expression.else_branch {
             match alternate.as_ref() {
                 Expr::If(alternate_if) => {
-                    let nested = self.if_statement(alternate_if, indent, return_tail)?;
+                    if matches!(alternate_if.cond.as_ref(), Expr::Let(_)) {
+                        let nested = self.if_statement(alternate_if, indent + 2, return_tail)?;
 
-                    let nested = nested.strip_prefix(&pad).unwrap_or(&nested);
+                        output.push_str(" else {\n");
+                        output.push_str(&nested);
+                        output.push_str(&format!("{pad}}}"));
+                    } else {
+                        let nested = self.if_statement(alternate_if, indent, return_tail)?;
 
-                    output.push_str(" else ");
+                        let nested = nested.strip_prefix(&pad).unwrap_or(&nested);
 
-                    output.push_str(nested);
+                        output.push_str(" else ");
+                        output.push_str(nested);
+                    }
                 }
 
                 Expr::Block(block) => {
@@ -1030,12 +1077,6 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         let value_expression = self.expression(value, indent)?;
         let temporary = self.temporary("let_else");
 
-        let (condition, bindings, wildcard) = self.match_pattern(pattern, &temporary, indent)?;
-
-        if wildcard {
-            return Err("let-else requires a refutable pattern".into());
-        }
-
         let diverge_expression = match diverge {
             Expr::Block(block) => self.block_with_tail(&block.block, indent + 2, false)?,
 
@@ -1045,6 +1086,12 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 self.expression(expression, indent + 2)?,
             ),
         };
+
+        let (condition, bindings, wildcard) = self.match_pattern(pattern, &temporary, indent)?;
+
+        if wildcard {
+            return Err("let-else requires a refutable pattern".into());
+        }
 
         let mut output = format!(
             "{pad}const {temporary} = {value_expression};\n\
@@ -1072,7 +1119,6 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         }
 
         let pad = " ".repeat(indent);
-        let pattern = Self::pattern(&expression.pat)?;
         let inferred = self.expression_types.iterator_element(&expression.expr);
         let receiver = self.expression_types.infer(&expression.expr);
         let value = self.expression(&expression.expr, indent)?;
@@ -1090,12 +1136,16 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         };
 
         let bindings = self.expression_types.bindings();
+        let identifiers = self.identifiers.bindings();
+
+        let pattern = self.pattern(&expression.pat)?;
 
         self.expression_types.bind(&expression.pat, inferred);
 
         let body = self.block_with_tail(&expression.body, indent + 2, false)?;
 
         self.expression_types.restore_bindings(bindings);
+        self.identifiers.restore_bindings(identifiers);
 
         Ok(format!(
             "{pad}for (const {pattern} of {iterable}) {{\n{body}{pad}}}\n"
@@ -1135,6 +1185,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         for arm in &expression.arms {
             let saved = self.expression_types.bindings();
+            let saved_identifiers = self.identifiers.bindings();
 
             self.expression_types.bind(&arm.pat, inferred.clone());
 
@@ -1182,6 +1233,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             output.push_str(&format!("{pad}}}\n"));
 
             self.expression_types.restore_bindings(saved);
+            self.identifiers.restore_bindings(saved_identifiers);
 
             first = false;
         }
@@ -1245,7 +1297,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 let mut bindings = Vec::new();
 
                 if !matches!(field, Pat::Wild(_)) {
-                    let binding = Self::pattern(field)?;
+                    let binding = self.pattern(field)?;
 
                     let source = if variant == "Some" {
                         value.to_owned()
@@ -1453,6 +1505,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         }
 
         if segments.len() == 1 {
+            if let Some(binding) = self.identifiers.binding(&segments[0]) {
+                return Ok(binding.to_owned());
+            }
+
             return Ok(match segments[0].as_str() {
                 "self" => "this".to_owned(),
 
@@ -1469,7 +1525,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         if segments[0] == "Self" {
             let owner = self.owner.as_deref().ok_or("Self used outside an impl")?;
 
-            return Ok(format!("{owner}.{}", Self::identifier(&segments[1],),));
+            return Ok(format!(
+                "{owner}.{}",
+                TypeScriptIdentifiers::method_name(&segments[1],),
+            ));
         }
 
         match segments.join("::").as_str() {
@@ -1514,7 +1573,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         Ok(segments
             .iter()
-            .map(|segment| Self::identifier(segment))
+            .map(|segment| TypeScriptIdentifiers::method_name(segment))
             .collect::<Vec<_>>()
             .join("."))
     }
@@ -1663,24 +1722,34 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         Ok(format!("{destination}({})", fragments.join(" + ")))
     }
 
-    fn pattern(pattern: &Pat) -> Result<String, Box<dyn Error>> {
+    fn pattern(&mut self, pattern: &Pat) -> Result<String, Box<dyn Error>> {
         match pattern {
-            Pat::Ident(value) => Ok(value.ident.to_string()),
+            Pat::Ident(value) => {
+                if value.subpat.is_some() {
+                    return Err("binding with a subpattern requires dedicated transpilation".into());
+                }
 
-            Pat::Wild(_) => Ok("_".to_owned()),
+                Ok(self.identifiers.declare(&value.ident.to_string()))
+            }
 
-            Pat::Reference(value) => Self::pattern(&value.pat),
+            Pat::Wild(_) => {
+                let name = self.temporary("unused");
 
-            Pat::Type(value) => Self::pattern(&value.pat),
+                Ok(name)
+            }
+
+            Pat::Reference(value) => self.pattern(&value.pat),
+
+            Pat::Type(value) => self.pattern(&value.pat),
 
             Pat::Tuple(value) => {
                 let members = value
                     .elems
                     .iter()
-                    .map(Self::pattern)
+                    .map(|pattern| self.pattern(pattern))
                     .collect::<Result<Vec<_>, _>>()?;
 
-                Ok(format!("[{}]", members.join(", "),))
+                Ok(format!("[{}]", members.join(", ")))
             }
 
             other => Err(format!(
@@ -1689,28 +1758,5 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             )
             .into()),
         }
-    }
-
-    fn identifier(value: &str) -> String {
-        let mut output = String::new();
-
-        let mut uppercase = false;
-
-        for character in value.chars() {
-            if character == '_' {
-                uppercase = true;
-                continue;
-            }
-
-            if uppercase {
-                output.extend(character.to_uppercase());
-
-                uppercase = false;
-            } else {
-                output.push(character);
-            }
-        }
-
-        output
     }
 }

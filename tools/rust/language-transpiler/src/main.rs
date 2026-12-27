@@ -25,6 +25,7 @@ mod typescript_behavior_emitter;
 mod typescript_emitter;
 mod typescript_expression_emitter;
 mod typescript_file;
+mod typescript_identifiers;
 mod typescript_node_runtime;
 mod typescript_package;
 mod typescript_runtime;

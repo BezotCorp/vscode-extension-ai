@@ -11,7 +11,8 @@ use crate::{
     rust_program::RustProgram, rust_source_context::RustSourceContext,
     rust_type_transpiled_into_ts::RustTypeTranspiledIntoTs, type_transpiler::TypeTranspiler,
     typescript_expression_emitter::TypeScriptExpressionEmitter, typescript_file::TypeScriptFile,
-    typescript_runtime::TypeScriptRuntime, typescript_type::TypeScriptType,
+    typescript_identifiers::TypeScriptIdentifiers, typescript_runtime::TypeScriptRuntime,
+    typescript_type::TypeScriptType,
 };
 
 pub(crate) struct TypeScriptBehaviorEmitter {
@@ -212,9 +213,10 @@ impl TypeScriptBehaviorEmitter {
             for (name, generated, public) in &fields {
                 let visibility = if *public { "public" } else { "private" };
 
+                let name = TypeScriptIdentifiers::field_name(semantic_items, &owner, name);
+
                 content.push_str(&format!(
-                    "  {visibility} {}: {};\n",
-                    name,
+                    "  {visibility} {name}: {};\n",
                     generated.expression(),
                 ));
             }
@@ -231,13 +233,19 @@ impl TypeScriptBehaviorEmitter {
                 content.push_str(&format!("  {visibility} constructor(values: {{\n"));
 
                 for (name, generated, _) in &fields {
-                    content.push_str(&format!("    {}: {};\n", name, generated.expression(),));
+                    let name = TypeScriptIdentifiers::source_name(name);
+
+                    content.push_str(&format!("    {name}: {};\n", generated.expression()));
                 }
 
                 content.push_str("  }) {\n");
 
                 for (name, _, _) in &fields {
-                    content.push_str(&format!("    this.{name} = values.{name};\n"));
+                    let field = TypeScriptIdentifiers::field_name(semantic_items, &owner, name);
+
+                    let name = TypeScriptIdentifiers::source_name(name);
+
+                    content.push_str(&format!("    this.{field} = values.{name};\n"));
                 }
 
                 content.push_str("  }\n\n");
@@ -432,6 +440,8 @@ impl TypeScriptBehaviorEmitter {
             .iter()
             .any(|input| matches!(input, FnArg::Receiver(_)));
 
+        let mut emitter = TypeScriptExpressionEmitter::new(owner.to_owned(), items, &method.sig);
+
         let mut parameters = Vec::new();
 
         for input in &method.sig.inputs {
@@ -450,7 +460,9 @@ impl TypeScriptBehaviorEmitter {
                     let generated =
                         Self::transpile_signature_type(owner, &argument.ty, context, self.runtime)?;
 
-                    parameters.push(format!("{}: {}", identifier.ident, generated.expression(),));
+                    let name = emitter.parameter_name(&identifier.ident.to_string());
+
+                    parameters.push(format!("{name}: {}", generated.expression(),));
 
                     types.push(generated);
                 }
@@ -499,8 +511,6 @@ impl TypeScriptBehaviorEmitter {
         } else {
             ""
         };
-
-        let mut emitter = TypeScriptExpressionEmitter::new(owner.to_owned(), items, &method.sig);
 
         let mut body = emitter.block(&method.block, 4)?;
 
@@ -556,7 +566,7 @@ impl TypeScriptBehaviorEmitter {
 
         Ok(format!(
             "  {visibility}{static_keyword}{async_keyword} {}({}): {return_type} {{\n{}  }}\n",
-            Self::identifier(&method.sig.ident.to_string(),),
+            TypeScriptIdentifiers::method_name(&method.sig.ident.to_string(),),
             parameters.join(", "),
             body,
         ))
@@ -699,10 +709,48 @@ impl TypeScriptBehaviorEmitter {
         }
 
         if uses_rust_runtime {
-            lines.insert(
-                "import { RustOptionBoundary, RustResultBoundary, rustCheckedInteger, rustMapGet, rustMapInsert, rustBTreeEntries, rustSkip, rustSplitOnce, rustParseInteger, rustAndThen, rustIndex, rustCollect, rustFilter, rustFind, rustIter, rustLen, rustMap, rustMapErr, rustOkOr, rustOptionMap, rustOptionUnwrap, rustOptionUnwrapOr, rustToVec, rustTry, rustUnwrap, rustUnwrapOr } from \"./rust_runtime\";"
-                    .to_owned(),
-            );
+            let helpers = [
+                "RustOptionBoundary",
+                "RustResultBoundary",
+                "rustCheckedInteger",
+                "rustMapGet",
+                "rustMapInsert",
+                "rustBTreeEntries",
+                "rustSkip",
+                "rustSplitOnce",
+                "rustParseInteger",
+                "rustAndThen",
+                "rustIndex",
+                "rustCollect",
+                "rustFilter",
+                "rustFind",
+                "rustIter",
+                "rustLen",
+                "rustMap",
+                "rustMapErr",
+                "rustOkOr",
+                "rustOptionMap",
+                "rustOptionUnwrap",
+                "rustOptionUnwrapOr",
+                "rustToVec",
+                "rustTry",
+                "rustUnwrap",
+                "rustUnwrapOr",
+            ];
+
+            let imports = helpers
+                .into_iter()
+                .filter(|helper| {
+                    body.contains(&format!("{helper}(")) || body.contains(&format!("{helper}<"))
+                })
+                .collect::<BTreeSet<_>>();
+
+            if !imports.is_empty() {
+                lines.insert(format!(
+                    "import {{ {} }} from \"./rust_runtime\";",
+                    imports.into_iter().collect::<Vec<_>>().join(", "),
+                ));
+            }
         }
 
         lines.into_iter().collect::<Vec<_>>().join("\n")
@@ -717,29 +765,6 @@ impl TypeScriptBehaviorEmitter {
             .segments
             .last()
             .map(|segment| segment.ident.to_string())
-    }
-
-    fn identifier(value: &str) -> String {
-        let mut output = String::new();
-
-        let mut uppercase = false;
-
-        for character in value.chars() {
-            if character == '_' {
-                uppercase = true;
-                continue;
-            }
-
-            if uppercase {
-                output.extend(character.to_uppercase());
-
-                uppercase = false;
-            } else {
-                output.push(character);
-            }
-        }
-
-        output
     }
 
     fn snake_case(value: &str) -> String {

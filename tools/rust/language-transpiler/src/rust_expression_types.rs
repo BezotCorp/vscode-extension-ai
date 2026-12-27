@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use crate::typescript_identifiers::TypeScriptIdentifiers;
+
 use syn::{
     Expr, Fields, FnArg, GenericArgument, ImplItem, Item, Member, Pat, PathArguments, ReturnType,
     Signature, Type, parse_quote,
@@ -138,6 +140,16 @@ impl<'a> RustExpressionTypes<'a> {
             }
 
             _ => None,
+        }
+    }
+
+    pub(crate) fn field_name(&self, receiver: &Expr, name: &str) -> String {
+        let owner = self.infer(receiver).as_ref().and_then(Self::type_name);
+
+        match owner {
+            Some(owner) => TypeScriptIdentifiers::field_name(self.items, &owner, name),
+
+            None => TypeScriptIdentifiers::source_name(name).to_owned(),
         }
     }
 

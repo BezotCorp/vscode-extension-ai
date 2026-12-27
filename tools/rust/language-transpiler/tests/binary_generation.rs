@@ -42,6 +42,14 @@ fn generates_inventory_executable() {
 
     assert!(String::from_utf8_lossy(&failure.stderr).contains("InsufficientStock"),);
 
+    let invalid = environment.execute_node("generated", &["dist/main.js", "apple:invalid"]);
+
+    TestEnvironment::assert_failure(&invalid);
+
+    assert_eq!(invalid.status.code(), Some(1));
+
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("invalid quantity: invalid"),);
+
     let overflow = environment.execute_node(
         "generated",
         &[
