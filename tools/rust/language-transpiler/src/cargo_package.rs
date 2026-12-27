@@ -1,4 +1,8 @@
-use std::{error::Error, path::Path, process::Command};
+use std::{
+    error::Error,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use serde_json::Value;
 
@@ -8,6 +12,7 @@ pub(crate) struct CargoPackage {
     name: String,
     kind: CargoPackageKind,
     binaries: Vec<String>,
+    dependencies: Vec<PathBuf>,
 }
 
 impl CargoPackage {
@@ -116,10 +121,31 @@ impl CargoPackage {
         let kind = CargoPackageKind::from_targets(has_library, !binaries.is_empty())
             .ok_or_else(|| format!("Cargo package {name} has no library or binary target"))?;
 
+        let mut dependencies = Vec::new();
+
+        if let Some(entries) = package.get("dependencies").and_then(Value::as_array) {
+            for dependency in entries {
+                if dependency
+                    .get("kind")
+                    .is_some_and(|kind| !kind.is_null() && kind.as_str() != Some("normal"))
+                {
+                    continue;
+                }
+
+                if let Some(path) = dependency.get("path").and_then(Value::as_str) {
+                    dependencies.push(Path::new(path).canonicalize()?);
+                }
+            }
+        }
+
+        dependencies.sort();
+        dependencies.dedup();
+
         Ok(Self {
             name,
             kind,
             binaries,
+            dependencies,
         })
     }
 
@@ -129,6 +155,10 @@ impl CargoPackage {
 
     pub(crate) fn kind(&self) -> CargoPackageKind {
         self.kind
+    }
+
+    pub(crate) fn dependencies(&self) -> &[PathBuf] {
+        &self.dependencies
     }
 
     pub(crate) fn binaries(&self) -> &[String] {

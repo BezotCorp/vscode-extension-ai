@@ -54,6 +54,46 @@ impl<'a> RustExpressionTypes<'a> {
                 self.bind(&typed.pat, Some(typed.ty.as_ref().clone()));
             }
 
+            Pat::Reference(reference) => {
+                self.bind(&reference.pat, inferred);
+            }
+
+            Pat::Tuple(tuple) => {
+                if let Some(Type::Tuple(ty)) = inferred {
+                    for (pattern, element) in tuple.elems.iter().zip(ty.elems) {
+                        self.bind(pattern, Some(element));
+                    }
+                }
+            }
+
+            Pat::TupleStruct(tuple) => {
+                let variant = tuple
+                    .path
+                    .segments
+                    .last()
+                    .map(|segment| segment.ident.to_string());
+
+                let payload = match variant.as_deref() {
+                    Some("Some" | "Ok") => {
+                        inferred.as_ref().and_then(|ty| Self::type_argument(ty, 0))
+                    }
+
+                    Some("Err") => inferred.as_ref().and_then(|ty| Self::type_argument(ty, 1)),
+
+                    _ => match self.variant_fields(&tuple.path) {
+                        Some(Fields::Unnamed(fields)) if fields.unnamed.len() == 1 => {
+                            fields.unnamed.first().map(|field| field.ty.clone())
+                        }
+
+                        _ => None,
+                    },
+                };
+
+                if let Some(pattern) = tuple.elems.first() {
+                    self.bind(pattern, payload);
+                }
+            }
+
             _ => {}
         }
     }
@@ -210,6 +250,18 @@ impl<'a> RustExpressionTypes<'a> {
                 _ => None,
             },
 
+            Expr::Index(index) => {
+                let receiver = self.infer(&index.expr)?;
+
+                Self::type_argument(&receiver, 0)
+            }
+
+            Expr::Struct(structure) => {
+                let name = structure.path.segments.last()?.ident.to_string();
+
+                syn::parse_str(&name).ok()
+            }
+
             Expr::Call(call) => {
                 let Expr::Path(path) = call.func.as_ref() else {
                     return None;
@@ -219,6 +271,22 @@ impl<'a> RustExpressionTypes<'a> {
 
                 let method = segments.next()?.ident.to_string();
                 let owner = segments.next()?.ident.to_string();
+
+                if owner == "env" && method == "args" {
+                    return Some(parse_quote!(RustIterator<String>));
+                }
+
+                if method == "default"
+                    && self.items.iter().any(|item| {
+                        matches!(
+                            item,
+                            Item::Struct(structure)
+                                if structure.ident == owner.as_str()
+                        )
+                    })
+                {
+                    return syn::parse_str(&owner).ok();
+                }
 
                 if method == "from" && Self::integer(&owner) {
                     return syn::parse_str(&owner).ok();
@@ -237,6 +305,46 @@ impl<'a> RustExpressionTypes<'a> {
                 }
 
                 match (name.as_str(), method.as_str()) {
+                    ("Vec", "len") => Some(parse_quote!(usize)),
+
+                    ("RustIterator", "skip") => Some(receiver),
+
+                    ("BTreeMap" | "HashMap", "get") => {
+                        let value = Self::type_argument(&receiver, 1)?;
+
+                        Some(parse_quote!(Option<#value>))
+                    }
+
+                    ("Option", "copied") => Some(receiver),
+
+                    ("Option", "unwrap_or_default") => Self::type_argument(&receiver, 0),
+
+                    ("String" | "str", "clone" | "to_owned" | "to_string") => {
+                        Some(parse_quote!(String))
+                    }
+
+                    ("String" | "str", "split_once") => Some(parse_quote!(Option<(&str, &str)>)),
+
+                    ("String" | "str", "parse") => {
+                        let argument = call.turbofish.as_ref()?.args.first()?;
+
+                        let GenericArgument::Type(value) = argument else {
+                            return None;
+                        };
+
+                        Some(parse_quote!(Result<#value, RustParseIntError>))
+                    }
+
+                    ("Result", "and_then") => Some(receiver),
+
+                    (name, "checked_add" | "checked_sub") if Self::integer(name) => {
+                        Some(parse_quote!(Option<#receiver>))
+                    }
+
+                    (name, "unsigned_abs") if name.starts_with('i') && Self::integer(name) => {
+                        syn::parse_str(&format!("u{}", &name[1..])).ok()
+                    }
+
                     ("Vec", "iter" | "iter_mut") => {
                         let value = Self::type_argument(&receiver, 0)?;
 
@@ -334,6 +442,24 @@ impl<'a> RustExpressionTypes<'a> {
                 }
             })
         })
+    }
+
+    pub(crate) fn iterator_element(&self, expression: &Expr) -> Option<Type> {
+        let ty = self.infer(expression)?;
+        let name = Self::type_name(&ty)?;
+
+        match name.as_str() {
+            "Vec" | "RustIterator" => Self::type_argument(&ty, 0),
+
+            "BTreeMap" | "HashMap" => {
+                let key = Self::type_argument(&ty, 0)?;
+                let value = Self::type_argument(&ty, 1)?;
+
+                Some(parse_quote!((#key, #value)))
+            }
+
+            _ => None,
+        }
     }
 
     pub(crate) fn integer(name: &str) -> bool {

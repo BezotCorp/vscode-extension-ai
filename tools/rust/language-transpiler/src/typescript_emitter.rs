@@ -345,7 +345,7 @@ impl TypeScriptEmitter {
         }
 
         for dependency in named_types {
-            if dependency == current_type || dependency == "Set" {
+            if dependency == current_type || matches!(dependency.as_str(), "Set" | "Map") {
                 continue;
             }
 
@@ -358,9 +358,7 @@ impl TypeScriptEmitter {
                     )
                 })?;
 
-            lines.push(format!(
-                "import type {{ {dependency} }} from \"./{module}\";"
-            ));
+            lines.push(format!("import type {{ {dependency} }} from {module:?};"));
         }
 
         Ok(lines.join("\n"))

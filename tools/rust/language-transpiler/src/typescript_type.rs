@@ -138,12 +138,6 @@ impl TypeScriptType {
         Self::combine(expression, vec![left, right])
     }
 
-    pub(crate) fn record(value: Self) -> Self {
-        let expression = format!("Record<string, {}>", value.expression,);
-
-        Self::combine(expression, vec![value])
-    }
-
     pub(crate) fn expression(&self) -> &str {
         &self.expression
     }

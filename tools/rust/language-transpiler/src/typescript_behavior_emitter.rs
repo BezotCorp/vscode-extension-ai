@@ -23,7 +23,13 @@ impl TypeScriptBehaviorEmitter {
         Self { runtime }
     }
 
-    pub(crate) fn emit(&self, program: &RustProgram) -> Result<BehaviorEmission, Box<dyn Error>> {
+    pub(crate) fn emit(
+        &self,
+        program: &RustProgram,
+        semantic_items: &[Item],
+        modules: &BTreeMap<String, String>,
+        executable: bool,
+    ) -> Result<BehaviorEmission, Box<dyn Error>> {
         let context = RustSourceContext::from_items(program.items());
 
         for item in program.items() {
@@ -32,6 +38,10 @@ impl TypeScriptBehaviorEmitter {
             };
 
             let name = function.sig.ident.to_string();
+
+            if executable && name == "main" {
+                continue;
+            }
 
             if program.reachability().contains_function(&name) {
                 return Err(format!(
@@ -127,13 +137,22 @@ impl TypeScriptBehaviorEmitter {
 
             for method in methods {
                 let generated =
-                    self.method(&owner, method, &context, program.items(), &mut types)?;
+                    self.method(&owner, method, &context, semantic_items, &mut types)?;
 
                 if [
                     "rustTry(",
                     "RustResultBoundary",
                     "RustOptionBoundary",
                     "rustIter(",
+                    "rustCheckedInteger(",
+                    "rustMapGet(",
+                    "rustMapInsert(",
+                    "rustBTreeEntries(",
+                    "rustSkip(",
+                    "rustSplitOnce(",
+                    "rustParseInteger(",
+                    "rustAndThen(",
+                    "rustIndex(",
                     "rustFind(",
                     "rustFilter(",
                     "rustCollect(",
@@ -159,6 +178,10 @@ impl TypeScriptBehaviorEmitter {
                 generated_methods.push('\n');
             }
 
+            if Self::derives_default(structure)? {
+                generated_methods.push_str(&Self::default_method(&owner, structure)?);
+            }
+
             let mut content = String::new();
 
             if types
@@ -170,8 +193,13 @@ impl TypeScriptBehaviorEmitter {
 
             uses_rust_runtime |= owner_uses_rust_runtime;
 
-            let imports =
-                Self::imports(&owner, &types, owner_uses_rust_runtime, &generated_methods);
+            let imports = Self::imports(
+                &owner,
+                &types,
+                owner_uses_rust_runtime,
+                &generated_methods,
+                modules,
+            );
 
             if !imports.is_empty() {
                 content.push_str(&imports);
@@ -194,7 +222,13 @@ impl TypeScriptBehaviorEmitter {
             if !fields.is_empty() {
                 content.push('\n');
 
-                content.push_str("  private constructor(values: {\n");
+                let visibility = if fields.iter().all(|(_, _, public)| *public) {
+                    "public"
+                } else {
+                    "private"
+                };
+
+                content.push_str(&format!("  {visibility} constructor(values: {{\n"));
 
                 for (name, generated, _) in &fields {
                     content.push_str(&format!("    {}: {};\n", name, generated.expression(),));
@@ -228,10 +262,159 @@ impl TypeScriptBehaviorEmitter {
             value_exports.insert(owner);
         }
 
+        if executable {
+            let main = program
+                .items()
+                .iter()
+                .find_map(|item| {
+                    let Item::Fn(function) = item else {
+                        return None;
+                    };
+
+                    (function.sig.ident == "main").then_some(function)
+                })
+                .ok_or("executable has no main function")?;
+
+            files.push(self.executable(main, semantic_items, modules)?);
+
+            uses_rust_runtime = true;
+        }
+
         Ok(BehaviorEmission::new(
             files,
             value_exports,
             uses_rust_runtime,
+        ))
+    }
+
+    fn derives_default(structure: &syn::ItemStruct) -> Result<bool, Box<dyn Error>> {
+        for attribute in &structure.attrs {
+            if attribute.path().is_ident("derive") {
+                let derivatives = attribute.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Path, syn::Token![,]>::parse_terminated,
+                )?;
+
+                if derivatives.iter().any(|path| path.is_ident("Default")) {
+                    return Ok(true);
+                }
+            }
+        }
+
+        Ok(false)
+    }
+
+    fn default_method(owner: &str, structure: &syn::ItemStruct) -> Result<String, Box<dyn Error>> {
+        let mut fields = Vec::new();
+
+        for field in &structure.fields {
+            let name = field
+                .ident
+                .as_ref()
+                .ok_or("Default for tuple structures is not supported yet")?;
+
+            let ty = RustExpressionTypes::type_name(&field.ty)
+                .ok_or("cannot resolve Default field type")?;
+
+            let value = match ty.as_str() {
+                "Vec" => "[]".to_owned(),
+
+                "BTreeMap" | "HashMap" => "new Map()".to_owned(),
+
+                "String" => "\"\"".to_owned(),
+
+                "bool" => "false".to_owned(),
+
+                "Option" => "null".to_owned(),
+
+                "f64" => "0".to_owned(),
+
+                name if RustExpressionTypes::integer(name) => {
+                    if RustExpressionTypes::bigint(name) {
+                        format!("{name}(0n)")
+                    } else {
+                        format!("{name}(0)")
+                    }
+                }
+
+                _ => {
+                    return Err(format!(
+                        "unsupported derived Default field: {owner}::{name}: {ty}"
+                    )
+                    .into());
+                }
+            };
+
+            fields.push(format!("{name}: {value}"));
+        }
+
+        let constructor = if fields.is_empty() {
+            format!("new {owner}()")
+        } else {
+            format!("new {owner}({{ {} }})", fields.join(", "))
+        };
+
+        Ok(format!(
+            "  public static default(): {owner} {{\n    return {constructor};\n  }}\n\n"
+        ))
+    }
+
+    fn executable(
+        &self,
+        main: &syn::ItemFn,
+        items: &[Item],
+        modules: &BTreeMap<String, String>,
+    ) -> Result<TypeScriptFile, Box<dyn Error>> {
+        if !main.sig.inputs.is_empty() || main.sig.asyncness.is_some() {
+            return Err("unsupported Rust executable entry signature".into());
+        }
+
+        let (return_type, execution) = match &main.sig.output {
+            ReturnType::Default => ("void", "main();"),
+
+            ReturnType::Type(_, ty)
+                if RustExpressionTypes::type_name(ty).as_deref() == Some("ExitCode") =>
+            {
+                ("number", "process.exitCode = main();")
+            }
+
+            _ => return Err("unsupported executable return type".into()),
+        };
+
+        let mut emitter = TypeScriptExpressionEmitter::new("main".to_owned(), items, &main.sig);
+
+        let body = emitter.block(&main.block, 2)?;
+
+        let mut types = emitter
+            .numeric_types()
+            .iter()
+            .copied()
+            .map(TypeScriptType::strict)
+            .collect::<Vec<_>>();
+
+        for name in modules.keys() {
+            if body.contains(&format!("new {name}(")) || body.contains(&format!("{name}.")) {
+                types.push(TypeScriptType::named(name, Vec::new()));
+            }
+        }
+
+        let imports = Self::imports("main", &types, true, &body, modules);
+
+        let content = format!(
+            "#!/usr/bin/env node\n{imports}\n\n\
+             function main(): {return_type} {{\n{body}}}\n\n\
+             {execution}\n"
+        );
+
+        let strict_types = types
+            .iter()
+            .flat_map(|ty| ty.strict_types().iter().copied())
+            .collect();
+
+        Ok(TypeScriptFile::new(
+            "main",
+            PathBuf::from("main.ts"),
+            content,
+            strict_types,
         ))
     }
 
@@ -398,6 +581,7 @@ impl TypeScriptBehaviorEmitter {
         types: &[TypeScriptType],
         uses_rust_runtime: bool,
         body: &str,
+        modules: &BTreeMap<String, String>,
     ) -> String {
         let mut lines = BTreeSet::new();
 
@@ -476,7 +660,7 @@ impl TypeScriptBehaviorEmitter {
             }
 
             for named in generated.named_types() {
-                if named == owner || named == "Set" {
+                if named == owner || matches!(named.as_str(), "Set" | "Map") {
                     continue;
                 }
 
@@ -495,10 +679,12 @@ impl TypeScriptBehaviorEmitter {
                  * A normal TypeScript import remains valid when
                  * the symbol is only used as a type.
                  */
-                lines.insert(format!(
-                    "import {{ {named} }} from \"./{}\";",
-                    Self::snake_case(named,),
-                ));
+                let module = modules
+                    .get(named)
+                    .cloned()
+                    .unwrap_or_else(|| format!("./{}", Self::snake_case(named)));
+
+                lines.insert(format!("import {{ {named} }} from {module:?};"));
             }
         }
 
@@ -514,7 +700,7 @@ impl TypeScriptBehaviorEmitter {
 
         if uses_rust_runtime {
             lines.insert(
-                "import { RustOptionBoundary, RustResultBoundary, rustCollect, rustFilter, rustFind, rustIter, rustLen, rustMap, rustMapErr, rustOkOr, rustOptionMap, rustOptionUnwrap, rustOptionUnwrapOr, rustToVec, rustTry, rustUnwrap, rustUnwrapOr } from \"./rust_runtime\";"
+                "import { RustOptionBoundary, RustResultBoundary, rustCheckedInteger, rustMapGet, rustMapInsert, rustBTreeEntries, rustSkip, rustSplitOnce, rustParseInteger, rustAndThen, rustIndex, rustCollect, rustFilter, rustFind, rustIter, rustLen, rustMap, rustMapErr, rustOkOr, rustOptionMap, rustOptionUnwrap, rustOptionUnwrapOr, rustToVec, rustTry, rustUnwrap, rustUnwrapOr } from \"./rust_runtime\";"
                     .to_owned(),
             );
         }

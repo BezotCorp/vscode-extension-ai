@@ -53,6 +53,41 @@ impl TestEnvironment {
         environment
     }
 
+    pub fn build_typescript(&self, package: &str) {
+        let executable = if cfg!(windows) { "pnpm.cmd" } else { "pnpm" };
+
+        let output = Command::new(executable)
+            .args(["exec", "tsc", "--build"])
+            .current_dir(self.path(package))
+            .output()
+            .expect("cannot build generated TypeScript");
+
+        Self::assert_success(&output);
+    }
+
+    pub fn execute_node(&self, package: &str, arguments: &[&str]) -> Output {
+        Command::new("node")
+            .args(arguments)
+            .current_dir(self.path(package))
+            .output()
+            .expect("cannot execute generated JavaScript")
+    }
+
+    pub fn link_generated_package(&self, package: &str, name: &str) {
+        let source = self.path(package);
+        let destination = self.path("generated/node_modules").join(name);
+
+        fs::create_dir_all(destination.parent().unwrap())
+            .expect("cannot create generated dependency directory");
+
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&source, &destination).expect("cannot link generated package");
+
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(&source, &destination)
+            .expect("cannot link generated package");
+    }
+
     pub fn path(&self, relative: &str) -> PathBuf {
         self.root.join(relative)
     }

@@ -140,6 +140,155 @@ export function rustOptionUnwrapOr<T>(
   return value === null ? fallback : value;
 }
 
+export function rustCheckedInteger<T extends number | bigint>(
+  left: T,
+  right: T,
+  operator: "+" | "-",
+  minimum: bigint,
+  maximum: bigint,
+  construct: (value: bigint) => T,
+): T | null {
+  const value = operator === "+"
+    ? BigInt(left) + BigInt(right)
+    : BigInt(left) - BigInt(right);
+
+  if (value < minimum || value > maximum) {
+    return null;
+  }
+
+  return construct(value);
+}
+
+export function rustMapGet<K, V>(
+  entries: ReadonlyMap<K, V>,
+  key: K,
+): V | null {
+  return entries.get(key) ?? null;
+}
+
+export function rustMapInsert<K, V>(
+  entries: Map<K, V>,
+  key: K,
+  value: V,
+): V | null {
+  const previous = entries.get(key) ?? null;
+
+  entries.set(key, value);
+
+  return previous;
+}
+
+export function rustBTreeEntries<V>(
+  entries: ReadonlyMap<string, V>,
+): Array<[string, V]> {
+  const encoder = new TextEncoder();
+
+  return Array.from(entries.entries()).sort(([left], [right]) => {
+    const a = encoder.encode(left);
+    const b = encoder.encode(right);
+
+    for (let index = 0; index < Math.min(a.length, b.length); index++) {
+      if (a[index] !== b[index]) {
+        return a[index] - b[index];
+      }
+    }
+
+    return a.length - b.length;
+  });
+}
+
+export function* rustSkip<T>(
+  values: Iterable<T>,
+  count: number,
+): IterableIterator<T> {
+  for (const value of values) {
+    if (count > 0) {
+      count--;
+
+      continue;
+    }
+
+    yield value;
+  }
+}
+
+export function rustSplitOnce(
+  value: string,
+  separator: string,
+): [string, string] | null {
+  const index = value.indexOf(separator);
+
+  if (index < 0) {
+    return null;
+  }
+
+  return [
+    value.slice(0, index),
+    value.slice(index + separator.length),
+  ];
+}
+
+export type RustParseIntError =
+  | "Empty"
+  | "InvalidDigit"
+  | "PosOverflow"
+  | "NegOverflow";
+
+export function rustParseInteger<T extends number | bigint>(
+  value: string,
+  minimum: bigint,
+  maximum: bigint,
+  construct: (value: bigint) => T,
+): RustResult<T, RustParseIntError> {
+  if (value.length === 0) {
+    return { Err: "Empty" };
+  }
+
+  if (!/^[+-]?[0-9]+$/.test(value)) {
+    return { Err: "InvalidDigit" };
+  }
+
+  if (minimum === 0n && value.startsWith("-")) {
+    return { Err: "InvalidDigit" };
+  }
+
+  const parsed = BigInt(value);
+
+  if (parsed < minimum) {
+    return { Err: "NegOverflow" };
+  }
+
+  if (parsed > maximum) {
+    return { Err: "PosOverflow" };
+  }
+
+  return { Ok: construct(parsed) };
+}
+
+export function rustAndThen<T, E, U, F>(
+  value: RustResult<T, E>,
+  mapper: (value: T) => RustResult<U, F>,
+): RustResult<U, E | F> {
+  return "Err" in value ? value : mapper(value.Ok);
+}
+
+export function rustIndex<T>(
+  values: readonly T[],
+  index: number | bigint,
+): T {
+  const position = Number(index);
+
+  if (
+    !Number.isSafeInteger(position) ||
+    position < 0 ||
+    position >= values.length
+  ) {
+    throw new RangeError("Rust index out of bounds");
+  }
+
+  return values[position];
+}
+
 export function rustMap<T, U, E>(
   value: RustResult<T, E>,
   mapper: (value: T) => U,

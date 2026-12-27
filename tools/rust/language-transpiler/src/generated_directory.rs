@@ -14,15 +14,21 @@ use crate::{
 pub(crate) struct GeneratedDirectory {
     root: PathBuf,
     projections: Vec<Projection>,
+    dependencies: Vec<GeneratedDirectory>,
 }
 
 impl GeneratedDirectory {
     const MANIFEST: &'static str = ".language-transpiler-files";
 
-    pub(crate) fn new(root: impl Into<PathBuf>, projections: Vec<Projection>) -> Self {
+    pub(crate) fn new(
+        root: impl Into<PathBuf>,
+        projections: Vec<Projection>,
+        dependencies: Vec<GeneratedDirectory>,
+    ) -> Self {
         Self {
             root: root.into(),
             projections,
+            dependencies,
         }
     }
 
@@ -122,11 +128,23 @@ impl GeneratedDirectory {
         let directory = self.create_validation_directory()?;
 
         let validation = (|| -> Result<(), Box<dyn Error>> {
-            for projection in &self.projections {
-                projection.write(&directory)?;
-            }
+            if self.dependencies.is_empty() {
+                for projection in &self.projections {
+                    projection.write(&directory)?;
+                }
 
-            TypeScriptValidator::validate(&directory, runtime)
+                TypeScriptValidator::validate(&directory, runtime)
+            } else {
+                let mut common = Self::normalized_path(&self.root)?;
+
+                self.common_root(&mut common)?;
+
+                let projects = directory.join("projects");
+
+                let staged = self.stage(&projects, &common)?;
+
+                TypeScriptValidator::validate_project(&staged)
+            }
         })();
 
         let cleanup = fs::remove_dir_all(&directory);
@@ -145,6 +163,104 @@ impl GeneratedDirectory {
             )
             .into()),
         }
+    }
+
+    pub(crate) fn normalized_path(path: &Path) -> Result<PathBuf, Box<dyn Error>> {
+        let absolute = std::path::absolute(path)?;
+
+        let mut normalized = PathBuf::new();
+
+        for component in absolute.components() {
+            match component {
+                Component::CurDir => {}
+
+                Component::ParentDir => {
+                    if !normalized.pop() {
+                        return Err("invalid parent path component".into());
+                    }
+                }
+
+                component => normalized.push(component.as_os_str()),
+            }
+        }
+
+        Ok(normalized)
+    }
+
+    pub(crate) fn relative_path(
+        origin: &Path,
+        destination: &Path,
+    ) -> Result<String, Box<dyn Error>> {
+        let origin = Self::normalized_path(origin)?;
+        let destination = Self::normalized_path(destination)?;
+
+        let origin = origin.components().collect::<Vec<_>>();
+        let destination = destination.components().collect::<Vec<_>>();
+
+        let common = origin
+            .iter()
+            .zip(&destination)
+            .take_while(|(left, right)| left == right)
+            .count();
+
+        if common == 0 {
+            return Err("generated project paths have no common filesystem root".into());
+        }
+
+        let mut result = PathBuf::new();
+
+        for _ in common..origin.len() {
+            result.push("..");
+        }
+
+        for component in &destination[common..] {
+            result.push(component.as_os_str());
+        }
+
+        let value = result.to_string_lossy().replace('\\', "/");
+
+        if value.is_empty() {
+            return Err("dependent projects have identical output paths".into());
+        }
+
+        if value.starts_with("..") {
+            Ok(value)
+        } else {
+            Ok(format!("./{value}"))
+        }
+    }
+
+    fn common_root(&self, common: &mut PathBuf) -> Result<(), Box<dyn Error>> {
+        let root = Self::normalized_path(&self.root)?;
+
+        while !root.starts_with(common.as_path()) {
+            if !common.pop() {
+                return Err("generated projects have no common root".into());
+            }
+        }
+
+        for dependency in &self.dependencies {
+            dependency.common_root(common)?;
+        }
+
+        Ok(())
+    }
+
+    fn stage(&self, directory: &Path, common: &Path) -> Result<PathBuf, Box<dyn Error>> {
+        let root = Self::normalized_path(&self.root)?;
+        let target = directory.join(root.strip_prefix(common)?);
+
+        fs::create_dir_all(&target)?;
+
+        for dependency in &self.dependencies {
+            dependency.stage(directory, common)?;
+        }
+
+        for projection in &self.projections {
+            projection.write(&target)?;
+        }
+
+        Ok(target)
     }
 
     fn create_validation_directory(&self) -> Result<PathBuf, Box<dyn Error>> {

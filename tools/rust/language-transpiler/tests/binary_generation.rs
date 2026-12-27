@@ -19,4 +19,40 @@ fn generates_inventory_executable() {
         package.get("bin").is_some(),
         "generated executable has no package entry point",
     );
+
+    environment.build_typescript("generated");
+
+    let output = environment.execute_node(
+        "generated",
+        &["dist/main.js", "banana:5", "apple:10", "apple:-3"],
+    );
+
+    TestEnvironment::assert_success(&output);
+
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+        "apple: 7\nbanana: 5\n",
+    );
+
+    let failure = environment.execute_node("generated", &["dist/main.js", "apple:-1"]);
+
+    TestEnvironment::assert_failure(&failure);
+
+    assert_eq!(failure.status.code(), Some(1));
+
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("InsufficientStock"),);
+
+    let overflow = environment.execute_node(
+        "generated",
+        &[
+            "dist/main.js",
+            "apple:2147483647",
+            "apple:2147483647",
+            "apple:2",
+        ],
+    );
+
+    TestEnvironment::assert_failure(&overflow);
+
+    assert!(String::from_utf8_lossy(&overflow.stderr).contains("QuantityOverflow"),);
 }

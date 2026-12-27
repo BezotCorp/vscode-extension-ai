@@ -25,7 +25,7 @@ impl RustReachability {
 
                     functions.insert(name.clone(), function);
 
-                    if matches!(function.vis, Visibility::Public(_)) {
+                    if name == "main" || matches!(function.vis, Visibility::Public(_)) {
                         roots.push_back(ReachableItem::Function(name));
                     }
                 }

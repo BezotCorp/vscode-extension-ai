@@ -18,6 +18,7 @@ mod rust_source_context;
 mod rust_target_info;
 mod rust_type_transpiled_into_ts;
 mod serde_attributes;
+mod transpiled_package;
 mod transpiler;
 mod type_transpiler;
 mod typescript_behavior_emitter;

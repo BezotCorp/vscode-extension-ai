@@ -216,7 +216,7 @@ impl TypeTranspiler {
 
                 let value = Self::transpile(arguments[1], generic_parameters, context, runtime)?;
 
-                Ok(TypeScriptType::record(value))
+                Ok(TypeScriptType::named("Map", vec![key, value]))
             }
 
             "HashSet" | "BTreeSet" => {

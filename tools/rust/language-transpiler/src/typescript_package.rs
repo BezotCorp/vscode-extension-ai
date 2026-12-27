@@ -1,4 +1,4 @@
-use std::{error::Error, fs, path::Path};
+use std::{collections::BTreeMap, error::Error, fs, path::Path};
 
 use serde_json::{Map, Value, json};
 
@@ -13,6 +13,7 @@ impl TypeScriptPackage {
         output: &Path,
         publish: bool,
         package_name: Option<&str>,
+        dependencies: &BTreeMap<String, String>,
     ) -> Result<String, Box<dyn Error>> {
         let generated_name = package_name
             .map(str::to_owned)
@@ -53,6 +54,23 @@ impl TypeScriptPackage {
             root.insert("files".to_owned(), json!(["dist"]));
         }
 
+        if package.kind().has_binary() {
+            if package.binaries().len() != 1 {
+                return Err("multiple executable targets are not supported yet".into());
+            }
+
+            let binary = &package.binaries()[0];
+
+            root.insert(
+                "bin".to_owned(),
+                json!({
+                    (binary): "./dist/main.js"
+                }),
+            );
+
+            root.insert("files".to_owned(), json!(["dist"]));
+        }
+
         root.insert(
             "scripts".to_owned(),
             json!({
@@ -68,12 +86,20 @@ impl TypeScriptPackage {
             }),
         );
 
+        let mut package_dependencies = Map::new();
+
         if let Some((name, version)) = runtime.type_dependency() {
+            package_dependencies.insert(name.to_owned(), json!(version));
+        }
+
+        for (name, dependency) in dependencies {
+            package_dependencies.insert(name.clone(), json!(format!("file:{dependency}")));
+        }
+
+        if !package_dependencies.is_empty() {
             root.insert(
                 "dependencies".to_owned(),
-                json!({
-                    name: version
-                }),
+                Value::Object(package_dependencies),
             );
         }
 
@@ -119,29 +145,56 @@ impl TypeScriptPackage {
             .ok_or_else(|| format!("missing package version in {}", path.display()).into())
     }
 
-    pub(crate) fn tsconfig_json(runtime: TypeScriptRuntime) -> Result<String, Box<dyn Error>> {
+    pub(crate) fn tsconfig_json(
+        runtime: TypeScriptRuntime,
+        dependencies: &BTreeMap<String, String>,
+        composite: bool,
+    ) -> Result<String, Box<dyn Error>> {
         let types: &[&str] = match runtime {
             TypeScriptRuntime::Node | TypeScriptRuntime::Bun => &["node"],
             _ => &[],
         };
 
+        let mut configuration = json!({
+            "compilerOptions": {
+                "target": "ES2026",
+                "module": "NodeNext",
+                "moduleResolution": "NodeNext",
+                "outDir": "dist",
+                "rootDir": "src",
+                "strict": true,
+                "declaration": true,
+                "sourceMap": true,
+                "skipLibCheck": true,
+                "types": types
+            },
+            "include": ["src"]
+        });
+
+        if composite {
+            configuration["compilerOptions"]["composite"] = json!(true);
+            configuration["compilerOptions"]["tsBuildInfoFile"] = json!("./dist/.tsbuildinfo");
+        }
+
+        if !dependencies.is_empty() {
+            let paths = dependencies
+                .iter()
+                .map(|(name, path)| (name.clone(), json!([format!("{path}/src/index.ts")])))
+                .collect::<Map<String, Value>>();
+
+            configuration["compilerOptions"]["paths"] = Value::Object(paths);
+
+            configuration["references"] = json!(
+                dependencies
+                    .values()
+                    .map(|path| { json!({ "path": path }) })
+                    .collect::<Vec<_>>()
+            );
+        }
+
         Ok(format!(
             "{}\n",
-            serde_json::to_string_pretty(&json!({
-                "compilerOptions": {
-                    "target": "ES2026",
-                    "module": "NodeNext",
-                    "moduleResolution": "NodeNext",
-                    "outDir": "dist",
-                    "rootDir": "src",
-                    "strict": true,
-                    "declaration": true,
-                    "sourceMap": true,
-                    "skipLibCheck": true,
-                    "types": types
-                },
-                "include": ["src"]
-            }))?,
+            serde_json::to_string_pretty(&configuration)?,
         ))
     }
 }

@@ -12,7 +12,10 @@ use crate::{rust_declaration::RustDeclaration, rust_source_context::RustSourceCo
 pub(crate) struct CrateParser;
 
 impl CrateParser {
-    pub(crate) fn parse(crate_root: &Path) -> Result<Vec<RustDeclaration>, Box<dyn Error>> {
+    pub(crate) fn parse(
+        crate_root: &Path,
+        include_internal: bool,
+    ) -> Result<Vec<RustDeclaration>, Box<dyn Error>> {
         let source_root = crate_root.join("src");
 
         if !source_root.is_dir() {
@@ -39,7 +42,13 @@ impl CrateParser {
 
             let context = RustSourceContext::from_items(&syntax.items);
 
-            Self::collect_items(syntax.items, &source_path, &context, &mut declarations);
+            Self::collect_items(
+                syntax.items,
+                &source_path,
+                &context,
+                &mut declarations,
+                include_internal,
+            );
         }
 
         let mut names = BTreeSet::new();
@@ -91,10 +100,13 @@ impl CrateParser {
         source: &Path,
         context: &RustSourceContext,
         output: &mut Vec<RustDeclaration>,
+        include_internal: bool,
     ) {
         for item in items {
             match item {
-                Item::Struct(item) if matches!(item.vis, Visibility::Public(_)) => {
+                Item::Struct(item)
+                    if include_internal || matches!(item.vis, Visibility::Public(_)) =>
+                {
                     output.push(RustDeclaration::Struct {
                         item,
                         source: source.to_path_buf(),
@@ -102,7 +114,9 @@ impl CrateParser {
                     });
                 }
 
-                Item::Enum(item) if matches!(item.vis, Visibility::Public(_)) => {
+                Item::Enum(item)
+                    if include_internal || matches!(item.vis, Visibility::Public(_)) =>
+                {
                     output.push(RustDeclaration::Enum {
                         item,
                         source: source.to_path_buf(),
@@ -110,7 +124,9 @@ impl CrateParser {
                     });
                 }
 
-                Item::Type(item) if matches!(item.vis, Visibility::Public(_)) => {
+                Item::Type(item)
+                    if include_internal || matches!(item.vis, Visibility::Public(_)) =>
+                {
                     output.push(RustDeclaration::Alias {
                         item,
                         source: source.to_path_buf(),
@@ -120,7 +136,7 @@ impl CrateParser {
 
                 Item::Mod(item) => {
                     if let Some((_, nested)) = item.content {
-                        Self::collect_items(nested, source, context, output);
+                        Self::collect_items(nested, source, context, output, include_internal);
                     }
                 }
 

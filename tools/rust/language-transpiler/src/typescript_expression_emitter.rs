@@ -6,7 +6,7 @@ use crate::{
 };
 
 use quote::ToTokens;
-use syn::{BinOp, Expr, ExprLit, Lit, Member, Pat, Stmt, UnOp};
+use syn::{BinOp, Expr, ExprLit, Lit, Member, Pat, Stmt, UnOp, parse::Parser};
 
 pub(crate) struct TypeScriptExpressionEmitter<'a> {
     owner: Option<String>,
@@ -102,6 +102,8 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
             Stmt::Expr(Expr::Loop(expression), _) => self.loop_statement(expression, indent),
 
+            Stmt::Expr(Expr::ForLoop(expression), _) => self.for_statement(expression, indent),
+
             Stmt::Expr(Expr::Match(expression), _) => {
                 self.match_statement(expression, indent, is_tail)
             }
@@ -139,7 +141,6 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         indent: usize,
     ) -> Result<String, Box<dyn Error>> {
         match expression {
-
             Expr::Path(path) => {
                 if matches!(
                     self.expression_types.variant_fields(&path.path),
@@ -180,13 +181,28 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 if let Expr::Path(path) = call.func.as_ref() {
                     let mut segments = path.path.segments.iter().rev();
 
-                    let function = segments
-                        .next()
-                        .map(|segment| segment.ident.to_string());
+                    let function = segments.next().map(|segment| segment.ident.to_string());
 
-                    let owner = segments
-                        .next()
-                        .map(|segment| segment.ident.to_string());
+                    let owner = segments.next().map(|segment| segment.ident.to_string());
+
+                    if call.args.is_empty() && function.as_deref() == Some("new") {
+                        match owner.as_deref() {
+                            Some("Vec") => return Ok("[]".to_owned()),
+
+                            Some("BTreeMap" | "HashMap") => {
+                                return Ok("new Map()".to_owned());
+                            }
+
+                            _ => {}
+                        }
+                    }
+
+                    if call.args.is_empty()
+                        && function.as_deref() == Some("args")
+                        && owner.as_deref() == Some("env")
+                    {
+                        return Ok("process.argv.slice(1).values()".to_owned());
+                    }
 
                     if let (Some(function), Some(owner)) = (&function, &owner)
                         && function == "from"
@@ -205,13 +221,11 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             .and_then(RustExpressionTypes::type_name)
                             .ok_or("cannot resolve integer conversion source type")?;
 
-                        if !RustExpressionTypes::lossless_integer_conversion(
-                            &source,
-                            owner,
-                        ) {
+                        if !RustExpressionTypes::lossless_integer_conversion(&source, owner) {
                             return Err(format!(
                                 "unsupported integer conversion: {source} to {owner}"
-                            ).into());
+                            )
+                            .into());
                         }
 
                         let value = self.expression(argument, indent)?;
@@ -246,91 +260,48 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     }
                 }
 
-                let callee =
-                    self.expression(
-                        &call.func,
-                        indent,
-                    )?;
+                let callee = self.expression(&call.func, indent)?;
 
-                let wraps_value = matches!(
-                    callee.as_str(),
-                    "Some" | "Ok" | "Err"
-                );
+                let wraps_value = matches!(callee.as_str(), "Some" | "Ok" | "Err");
 
-                let arguments =
-                    call.args
-                        .iter()
-                        .map(|argument| {
-                            if wraps_value {
-                                self.expression(
-                                    argument,
-                                    indent,
-                                )
-                            } else {
-                                self.argument(
-                                    argument,
-                                    indent,
-                                )
-                            }
-                        })
-                        .collect::<Result<
-                            Vec<_>,
-                            _,
-                        >>()?;
+                let arguments = call
+                    .args
+                    .iter()
+                    .map(|argument| {
+                        if wraps_value {
+                            self.expression(argument, indent)
+                        } else {
+                            self.argument(argument, indent)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
 
                 match callee.as_str() {
                     "Some" => {
-                        if arguments.len()
-                            != 1
-                        {
-                            return Err(
-                                "Some requires one argument"
-                                    .into(),
-                            );
+                        if arguments.len() != 1 {
+                            return Err("Some requires one argument".into());
                         }
 
-                        Ok(
-                            arguments[0]
-                                .clone(),
-                        )
+                        Ok(arguments[0].clone())
                     }
 
                     "Ok" => {
-                        if arguments.len()
-                            != 1
-                        {
-                            return Err(
-                                "Ok requires one argument"
-                                    .into(),
-                            );
+                        if arguments.len() != 1 {
+                            return Err("Ok requires one argument".into());
                         }
 
-                        Ok(format!(
-                            "{{ Ok: {} }}",
-                            arguments[0],
-                        ))
+                        Ok(format!("{{ Ok: {} }}", arguments[0],))
                     }
 
                     "Err" => {
-                        if arguments.len()
-                            != 1
-                        {
-                            return Err(
-                                "Err requires one argument"
-                                    .into(),
-                            );
+                        if arguments.len() != 1 {
+                            return Err("Err requires one argument".into());
                         }
 
-                        Ok(format!(
-                            "{{ Err: {} }}",
-                            arguments[0],
-                        ))
+                        Ok(format!("{{ Err: {} }}", arguments[0],))
                     }
 
-                    _ => Ok(format!(
-                        "{callee}({})",
-                        arguments.join(", "),
-                    )),
+                    _ => Ok(format!("{callee}({})", arguments.join(", "),)),
                 }
             }
 
@@ -341,33 +312,182 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     .as_ref()
                     .and_then(RustExpressionTypes::type_name);
 
-                let receiver =
-                    self.expression(
-                        &call.receiver,
-                        indent,
-                    )?;
+                let receiver = self.expression(&call.receiver, indent)?;
 
-                let arguments =
-                    call.args
-                        .iter()
-                        .map(|argument| {
-                            self.argument(
-                                argument,
-                                indent,
-                            )
-                        })
-                        .collect::<Result<
-                            Vec<_>,
-                            _,
-                        >>()?;
+                let arguments = call
+                    .args
+                    .iter()
+                    .map(|argument| self.argument(argument, indent))
+                    .collect::<Result<Vec<_>, _>>()?;
 
-                let method =
-                    call.method.to_string();
+                let method = call.method.to_string();
 
                 match method.as_str() {
-                    "iter" | "iter_mut"
-                        if receiver_kind.as_deref() == Some("Vec") =>
+                    "checked_add" | "checked_sub"
+                        if receiver_kind
+                            .as_deref()
+                            .is_some_and(RustExpressionTypes::integer) =>
                     {
+                        if arguments.len() != 1 {
+                            return Err("checked arithmetic requires one argument".into());
+                        }
+
+                        let name = receiver_kind
+                            .as_deref()
+                            .ok_or("integer receiver has no type")?;
+
+                        let (minimum, maximum) = Self::integer_bounds(name)?;
+                        let constructor = self.integer_constructor(name, "value")?;
+                        let operator = if method == "checked_add" { "+" } else { "-" };
+
+                        Ok(format!(
+                            "rustCheckedInteger({receiver}, {}, {operator:?}, {minimum}, {maximum}, (value) => {constructor})",
+                            arguments[0],
+                        ))
+                    }
+
+                    "unsigned_abs"
+                        if receiver_kind.as_deref().is_some_and(|name| {
+                            name.starts_with('i') && RustExpressionTypes::integer(name)
+                        }) =>
+                    {
+                        if !arguments.is_empty() {
+                            return Err("unsigned_abs takes no arguments".into());
+                        }
+
+                        let name = receiver_kind
+                            .as_deref()
+                            .ok_or("integer receiver has no type")?;
+
+                        let unsigned = format!("u{}", &name[1..]);
+
+                        let constructor =
+                            self.integer_constructor(&unsigned, "value < 0n ? -value : value")?;
+
+                        Ok(format!(
+                            "((value: bigint) => {constructor})(BigInt({receiver}))"
+                        ))
+                    }
+
+                    "get" | "insert"
+                        if matches!(receiver_kind.as_deref(), Some("BTreeMap" | "HashMap")) =>
+                    {
+                        let expected = if method == "get" { 1 } else { 2 };
+
+                        if arguments.len() != expected {
+                            return Err("invalid Rust map argument count".into());
+                        }
+
+                        let helper = if method == "get" {
+                            "rustMapGet"
+                        } else {
+                            "rustMapInsert"
+                        };
+
+                        Ok(format!("{helper}({receiver}, {})", arguments.join(", "),))
+                    }
+
+                    "copied" if receiver_kind.as_deref() == Some("Option") => {
+                        let element = receiver_type
+                            .as_ref()
+                            .and_then(|ty| RustExpressionTypes::type_argument(ty, 0))
+                            .as_ref()
+                            .and_then(RustExpressionTypes::type_name)
+                            .ok_or("cannot resolve copied Option element")?;
+
+                        if !RustExpressionTypes::integer(&element)
+                            && !matches!(element.as_str(), "bool" | "char" | "f64")
+                        {
+                            return Err(
+                                "Option::copied requires a supported scalar Copy type".into()
+                            );
+                        }
+
+                        Ok(receiver)
+                    }
+
+                    "unwrap_or_default" if receiver_kind.as_deref() == Some("Option") => {
+                        let element = receiver_type
+                            .as_ref()
+                            .and_then(|ty| RustExpressionTypes::type_argument(ty, 0))
+                            .as_ref()
+                            .and_then(RustExpressionTypes::type_name)
+                            .ok_or("cannot resolve Option default type")?;
+
+                        let default = if RustExpressionTypes::integer(&element) {
+                            self.integer_constructor(&element, "0n")?
+                        } else {
+                            match element.as_str() {
+                                "String" => "\"\"".to_owned(),
+                                "bool" => "false".to_owned(),
+                                "Vec" => "[]".to_owned(),
+                                _ => {
+                                    return Err(format!(
+                                        "unsupported Default implementation for {element}"
+                                    )
+                                    .into());
+                                }
+                            }
+                        };
+
+                        Ok(format!("({receiver} ?? {default})"))
+                    }
+
+                    "clone" if matches!(receiver_kind.as_deref(), Some("String" | "str")) => {
+                        Ok(receiver)
+                    }
+
+                    "split_once" if matches!(receiver_kind.as_deref(), Some("String" | "str")) => {
+                        if arguments.len() != 1 {
+                            return Err("split_once requires one separator".into());
+                        }
+
+                        Ok(format!("rustSplitOnce({receiver}, {})", arguments[0]))
+                    }
+
+                    "parse" if matches!(receiver_kind.as_deref(), Some("String" | "str")) => {
+                        let ty = call
+                            .turbofish
+                            .as_ref()
+                            .and_then(|generics| generics.args.first())
+                            .ok_or("parse requires a resolved destination type")?;
+
+                        let syn::GenericArgument::Type(ty) = ty else {
+                            return Err("unsupported parse destination".into());
+                        };
+
+                        let name = RustExpressionTypes::type_name(ty)
+                            .ok_or("parse destination has no type")?;
+
+                        if !RustExpressionTypes::integer(&name) {
+                            return Err(format!("unsupported parse type: {name}").into());
+                        }
+
+                        let (minimum, maximum) = Self::integer_bounds(&name)?;
+                        let constructor = self.integer_constructor(&name, "value")?;
+
+                        Ok(format!(
+                            "rustParseInteger({receiver}, {minimum}, {maximum}, (value) => {constructor})"
+                        ))
+                    }
+
+                    "skip" if receiver_kind.as_deref() == Some("RustIterator") => {
+                        if arguments.len() != 1 {
+                            return Err("iterator skip requires one count".into());
+                        }
+
+                        Ok(format!("rustSkip({receiver}, Number({}))", arguments[0],))
+                    }
+
+                    "and_then" if receiver_kind.as_deref() == Some("Result") => {
+                        if arguments.len() != 1 {
+                            return Err("Result::and_then requires one mapper".into());
+                        }
+
+                        Ok(format!("rustAndThen({receiver}, {})", arguments[0]))
+                    }
+
+                    "iter" | "iter_mut" if receiver_kind.as_deref() == Some("Vec") => {
                         if !arguments.is_empty() {
                             return Err("Vec iteration takes no arguments".into());
                         }
@@ -375,15 +495,12 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         if method == "iter_mut" {
                             let element = receiver_type
                                 .as_ref()
-                                .and_then(|ty| {
-                                    RustExpressionTypes::type_argument(ty, 0)
-                                })
+                                .and_then(|ty| RustExpressionTypes::type_argument(ty, 0))
                                 .ok_or("cannot resolve mutable iterator element")?;
 
                             if !self.expression_types.is_named_structure(&element) {
                                 return Err(
-                                    "mutable iteration requires object-backed Rust elements"
-                                        .into(),
+                                    "mutable iteration requires object-backed Rust elements".into(),
                                 );
                             }
                         }
@@ -391,9 +508,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         Ok(format!("rustIter({receiver})"))
                     }
 
-                    "find" | "filter"
-                        if receiver_kind.as_deref() == Some("RustIterator") =>
-                    {
+                    "find" | "filter" if receiver_kind.as_deref() == Some("RustIterator") => {
                         if arguments.len() != 1 {
                             return Err("iterator predicate requires one argument".into());
                         }
@@ -407,9 +522,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         Ok(format!("{helper}({receiver}, {})", arguments[0]))
                     }
 
-                    "collect"
-                        if receiver_kind.as_deref() == Some("RustIterator") =>
-                    {
+                    "collect" if receiver_kind.as_deref() == Some("RustIterator") => {
                         if !arguments.is_empty() {
                             return Err("iterator collect takes no arguments".into());
                         }
@@ -424,18 +537,14 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                                 );
 
                             if !supported {
-                                return Err(
-                                    "only Vec collection is currently supported".into(),
-                                );
+                                return Err("only Vec collection is currently supported".into());
                             }
                         }
 
                         Ok(format!("rustCollect({receiver})"))
                     }
 
-                    "ok_or"
-                        if receiver_kind.as_deref() == Some("Option") =>
-                    {
+                    "ok_or" if receiver_kind.as_deref() == Some("Option") => {
                         if arguments.len() != 1 {
                             return Err("Option::ok_or requires one error".into());
                         }
@@ -443,9 +552,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         Ok(format!("rustOkOr({receiver}, {})", arguments[0]))
                     }
 
-                    "map"
-                        if receiver_kind.as_deref() == Some("Option") =>
-                    {
+                    "map" if receiver_kind.as_deref() == Some("Option") => {
                         if arguments.len() != 1 {
                             return Err("Option::map requires one mapper".into());
                         }
@@ -453,139 +560,80 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         Ok(format!("rustOptionMap({receiver}, {})", arguments[0]))
                     }
 
-                    "unwrap"
-                        if receiver_kind.as_deref() == Some("Option") =>
-                    {
+                    "unwrap" if receiver_kind.as_deref() == Some("Option") => {
                         Ok(format!("rustOptionUnwrap({receiver})"))
                     }
 
-                    "unwrap_or"
-                        if receiver_kind.as_deref() == Some("Option") =>
-                    {
+                    "unwrap_or" if receiver_kind.as_deref() == Some("Option") => {
                         if arguments.len() != 1 {
                             return Err("Option::unwrap_or requires one value".into());
                         }
 
-                        Ok(format!(
-                            "rustOptionUnwrapOr({receiver}, {})",
-                            arguments[0],
-                        ))
+                        Ok(format!("rustOptionUnwrapOr({receiver}, {})", arguments[0],))
                     }
 
                     "map_err" | "map" => {
                         if arguments.len() != 1 {
-                            return Err(format!(
-                                "Rust {method} requires exactly one mapper"
-                            )
-                            .into());
+                            return Err(format!("Rust {method} requires exactly one mapper").into());
                         }
 
-                        let helper =
-                            if method == "map_err" {
-                                "rustMapErr"
-                            } else {
-                                "rustMap"
-                            };
+                        let helper = if method == "map_err" {
+                            "rustMapErr"
+                        } else {
+                            "rustMap"
+                        };
 
-                        Ok(format!(
-                            "{helper}({receiver}, {})",
-                            arguments[0],
-                        ))
+                        Ok(format!("{helper}({receiver}, {})", arguments[0],))
                     }
 
-                    "unwrap" => Ok(format!(
-                        "rustUnwrap({receiver})"
-                    )),
+                    "unwrap" => Ok(format!("rustUnwrap({receiver})")),
 
                     "unwrap_or" => {
                         if arguments.len() != 1 {
-                            return Err(
-                                "Rust unwrap_or requires one fallback"
-                                    .into(),
-                            );
+                            return Err("Rust unwrap_or requires one fallback".into());
                         }
 
-                        Ok(format!(
-                            "rustUnwrapOr({receiver}, {})",
-                            arguments[0],
-                        ))
+                        Ok(format!("rustUnwrapOr({receiver}, {})", arguments[0],))
                     }
 
-                    "as_bytes" => Ok(format!(
-                        "new TextEncoder().encode({receiver})"
-                    )),
+                    "as_bytes" => Ok(format!("new TextEncoder().encode({receiver})")),
 
-                    "to_vec" => Ok(format!(
-                        "rustToVec({receiver})"
-                    )),
+                    "to_vec" => Ok(format!("rustToVec({receiver})")),
 
-                    "ip" => Ok(format!(
-                        "rustSocketAddrIp({receiver})"
-                    )),
+                    "ip" => Ok(format!("rustSocketAddrIp({receiver})")),
 
-                    "is_loopback" => Ok(format!(
-                        "rustIpIsLoopback({receiver})"
-                    )),
+                    "is_loopback" => Ok(format!("rustIpIsLoopback({receiver})")),
 
-                    "len" => Ok(format!(
-                        "rustLen({receiver})"
-                    )),
+                    "len" => Ok(format!("rustLen({receiver})")),
 
-                    "is_empty" => Ok(format!(
-                        "({receiver}.length === 0)"
-                    )),
+                    "is_empty" => Ok(format!("({receiver}.length === 0)")),
 
-                    "is_some" => Ok(format!(
-                        "({receiver} !== null)"
-                    )),
+                    "is_some" => Ok(format!("({receiver} !== null)")),
 
-                    "is_none" => Ok(format!(
-                        "({receiver} === null)"
-                    )),
+                    "is_none" => Ok(format!("({receiver} === null)")),
 
-                    "to_string"
-                    | "to_owned" => {
-                        Ok(format!(
-                            "String({receiver})"
-                        ))
-                    }
+                    "to_string" | "to_owned" => Ok(format!("String({receiver})")),
 
                     _ => Ok(format!(
                         "{receiver}.{}({})",
-                        Self::identifier(
-                            &method,
-                        ),
+                        Self::identifier(&method,),
                         arguments.join(", "),
                     )),
                 }
             }
 
-            Expr::Await(awaited) => {
-                Ok(format!(
-                    "await {}",
-                    self.expression(
-                        &awaited.base,
-                        indent,
-                    )?,
-                ))
-            }
+            Expr::Await(awaited) => Ok(format!(
+                "await {}",
+                self.expression(&awaited.base, indent,)?,
+            )),
 
-            Expr::Try(tried) => {
-                Ok(format!(
-                    "__rust_result.take({})",
-                    self.expression(
-                        &tried.expr,
-                        indent,
-                    )?,
-                ))
-            }
+            Expr::Try(tried) => Ok(format!(
+                "__rust_result.take({})",
+                self.expression(&tried.expr, indent,)?,
+            )),
 
             Expr::Field(field) => {
-                let base =
-                    self.expression(
-                        &field.base,
-                        indent,
-                    )?;
+                let base = self.expression(&field.base, indent)?;
 
                 match &field.member {
                     Member::Named(name) => {
@@ -593,236 +641,153 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                          * Rust field names are part of the projected
                          * data shape. Do not silently camelCase them.
                          */
-                        Ok(format!(
-                            "{base}.{}",
-                            name,
-                        ))
+                        Ok(format!("{base}.{}", name,))
                     }
 
-                    Member::Unnamed(index) => {
-                        Ok(format!(
-                            "{base}[{}]",
-                            index.index,
-                        ))
-                    }
+                    Member::Unnamed(index) => Ok(format!("{base}[{}]", index.index,)),
                 }
-            },
+            }
 
             Expr::Binary(binary) => {
                 if let Some(value) = self.integer_binary(binary, indent)? {
                     return Ok(value);
                 }
 
-                let operator =
-                    match binary.op {
-                        BinOp::Add(_) => "+",
-                        BinOp::Sub(_) => "-",
-                        BinOp::Mul(_) => "*",
-                        BinOp::Div(_) => "/",
-                        BinOp::Rem(_) => "%",
-                        BinOp::And(_) => "&&",
-                        BinOp::Or(_) => "||",
-                        BinOp::BitXor(_) => "^",
-                        BinOp::BitAnd(_) => "&",
-                        BinOp::BitOr(_) => "|",
-                        BinOp::Shl(_) => "<<",
-                        BinOp::Shr(_) => ">>",
-                        BinOp::Eq(_) => "===",
-                        BinOp::Ne(_) => "!==",
-                        BinOp::Lt(_) => "<",
-                        BinOp::Le(_) => "<=",
-                        BinOp::Gt(_) => ">",
-                        BinOp::Ge(_) => ">=",
-                        BinOp::AddAssign(_) => "+=",
-                        BinOp::SubAssign(_) => "-=",
-                        BinOp::MulAssign(_) => "*=",
-                        BinOp::DivAssign(_) => "/=",
-                        BinOp::RemAssign(_) => "%=",
-                        BinOp::BitXorAssign(_) => "^=",
-                        BinOp::BitAndAssign(_) => "&=",
-                        BinOp::BitOrAssign(_) => "|=",
-                        BinOp::ShlAssign(_) => "<<=",
-                        BinOp::ShrAssign(_) => ">>=",
-                        _ => {
-                            return Err(format!(
-                                "unsupported reachable Rust binary operator: {}",
-                                binary.op.to_token_stream(),
-                            )
-                            .into());
-                        }
-                    };
+                let operator = match binary.op {
+                    BinOp::Add(_) => "+",
+                    BinOp::Sub(_) => "-",
+                    BinOp::Mul(_) => "*",
+                    BinOp::Div(_) => "/",
+                    BinOp::Rem(_) => "%",
+                    BinOp::And(_) => "&&",
+                    BinOp::Or(_) => "||",
+                    BinOp::BitXor(_) => "^",
+                    BinOp::BitAnd(_) => "&",
+                    BinOp::BitOr(_) => "|",
+                    BinOp::Shl(_) => "<<",
+                    BinOp::Shr(_) => ">>",
+                    BinOp::Eq(_) => "===",
+                    BinOp::Ne(_) => "!==",
+                    BinOp::Lt(_) => "<",
+                    BinOp::Le(_) => "<=",
+                    BinOp::Gt(_) => ">",
+                    BinOp::Ge(_) => ">=",
+                    BinOp::AddAssign(_) => "+=",
+                    BinOp::SubAssign(_) => "-=",
+                    BinOp::MulAssign(_) => "*=",
+                    BinOp::DivAssign(_) => "/=",
+                    BinOp::RemAssign(_) => "%=",
+                    BinOp::BitXorAssign(_) => "^=",
+                    BinOp::BitAndAssign(_) => "&=",
+                    BinOp::BitOrAssign(_) => "|=",
+                    BinOp::ShlAssign(_) => "<<=",
+                    BinOp::ShrAssign(_) => ">>=",
+                    _ => {
+                        return Err(format!(
+                            "unsupported reachable Rust binary operator: {}",
+                            binary.op.to_token_stream(),
+                        )
+                        .into());
+                    }
+                };
 
                 Ok(format!(
                     "({} {operator} {})",
-                    self.expression(
-                        &binary.left,
-                        indent,
-                    )?,
-                    self.expression(
-                        &binary.right,
-                        indent,
-                    )?,
+                    self.expression(&binary.left, indent,)?,
+                    self.expression(&binary.right, indent,)?,
                 ))
             }
 
             Expr::Unary(unary) => {
-                let operator =
-                    match unary.op {
-                        UnOp::Deref(_) => "",
-                        UnOp::Not(_) => "!",
-                        UnOp::Neg(_) => "-",
-                        _ => {
-                            return Err(
-                                "unsupported reachable unary operator"
-                                    .into(),
-                            );
-                        }
-                    };
+                let operator = match unary.op {
+                    UnOp::Deref(_) => "",
+                    UnOp::Not(_) => "!",
+                    UnOp::Neg(_) => "-",
+                    _ => {
+                        return Err("unsupported reachable unary operator".into());
+                    }
+                };
 
                 Ok(format!(
                     "{operator}{}",
-                    self.expression(
-                        &unary.expr,
-                        indent,
-                    )?,
+                    self.expression(&unary.expr, indent,)?,
                 ))
             }
 
-            Expr::Paren(value) => {
-                Ok(format!(
-                    "({})",
-                    self.expression(
-                        &value.expr,
-                        indent,
-                    )?,
-                ))
-            }
+            Expr::Paren(value) => Ok(format!("({})", self.expression(&value.expr, indent,)?,)),
 
-            Expr::Group(value) => {
-                self.expression(
-                    &value.expr,
-                    indent,
-                )
-            }
+            Expr::Group(value) => self.expression(&value.expr, indent),
 
-            Expr::Reference(value) => {
-                self.expression(
-                    &value.expr,
-                    indent,
-                )
-            }
+            Expr::Reference(value) => self.expression(&value.expr, indent),
 
-            Expr::Assign(value) => {
-                Ok(format!(
-                    "{} = {}",
-                    self.expression(
-                        &value.left,
-                        indent,
-                    )?,
-                    self.expression(
-                        &value.right,
-                        indent,
-                    )?,
-                ))
-            }
+            Expr::Assign(value) => Ok(format!(
+                "{} = {}",
+                self.expression(&value.left, indent,)?,
+                self.expression(&value.right, indent,)?,
+            )),
 
             Expr::Return(value) => {
-                if let Some(value) =
-                    &value.expr
-                {
-                    Ok(format!(
-                        "return {}",
-                        self.expression(
-                            value,
-                            indent,
-                        )?,
-                    ))
+                if let Some(value) = &value.expr {
+                    Ok(format!("return {}", self.expression(value, indent,)?,))
                 } else {
-                    Ok(
-                        "return".to_owned(),
-                    )
+                    Ok("return".to_owned())
                 }
             }
 
             Expr::Break(value) => {
-                if let Some(value) =
-                    &value.expr
-                {
-                    Ok(format!(
-                        "break {}",
-                        self.expression(
-                            value,
-                            indent,
-                        )?,
-                    ))
+                if let Some(value) = &value.expr {
+                    Ok(format!("break {}", self.expression(value, indent,)?,))
                 } else {
-                    Ok(
-                        "break".to_owned(),
-                    )
+                    Ok("break".to_owned())
                 }
             }
 
-            Expr::Continue(_) => {
-                Ok("continue".to_owned())
-            }
+            Expr::Continue(_) => Ok("continue".to_owned()),
 
             Expr::Tuple(tuple) => {
                 if tuple.elems.is_empty() {
                     return Ok("null".to_owned());
                 }
 
-                let values =
-                    tuple.elems
-                        .iter()
-                        .map(|value| {
-                            self.expression(
-                                value,
-                                indent,
-                            )
-                        })
-                        .collect::<Result<
-                            Vec<_>,
-                            _,
-                        >>()?;
+                let values = tuple
+                    .elems
+                    .iter()
+                    .map(|value| self.expression(value, indent))
+                    .collect::<Result<Vec<_>, _>>()?;
 
-                Ok(format!(
-                    "[{}]",
-                    values.join(", "),
-                ))
+                Ok(format!("[{}]", values.join(", "),))
             }
 
             Expr::Array(array) => {
-                let values =
-                    array.elems
-                        .iter()
-                        .map(|value| {
-                            self.expression(
-                                value,
-                                indent,
-                            )
-                        })
-                        .collect::<Result<
-                            Vec<_>,
-                            _,
-                        >>()?;
+                let values = array
+                    .elems
+                    .iter()
+                    .map(|value| self.expression(value, indent))
+                    .collect::<Result<Vec<_>, _>>()?;
 
-                Ok(format!(
-                    "[{}]",
-                    values.join(", "),
-                ))
+                Ok(format!("[{}]", values.join(", "),))
             }
 
             Expr::Index(index) => {
+                let receiver = self.expression_types.infer(&index.expr);
+
+                if receiver
+                    .as_ref()
+                    .and_then(RustExpressionTypes::type_name)
+                    .as_deref()
+                    == Some("Vec")
+                {
+                    return Ok(format!(
+                        "rustIndex({}, {})",
+                        self.expression(&index.expr, indent)?,
+                        self.expression(&index.index, indent)?,
+                    ));
+                }
+
                 Ok(format!(
                     "{}[{}]",
-                    self.expression(
-                        &index.expr,
-                        indent,
-                    )?,
-                    self.expression(
-                        &index.index,
-                        indent,
-                    )?,
+                    self.expression(&index.expr, indent)?,
+                    self.expression(&index.index, indent)?,
                 ))
             }
 
@@ -838,48 +803,29 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     .path
                     .segments
                     .iter()
-                    .map(|segment| {
-                        segment.ident.to_string()
-                    })
+                    .map(|segment| segment.ident.to_string())
                     .collect::<Vec<_>>();
 
-                let last =
-                    segments
-                        .last()
-                        .ok_or(
-                            "Rust struct expression has no type",
-                        )?
-                        .clone();
+                let last = segments
+                    .last()
+                    .ok_or("Rust struct expression has no type")?
+                    .clone();
 
                 let fields = structure
                     .fields
                     .iter()
                     .map(|field| {
-                        let name =
-                            match &field.member {
-                                Member::Named(name) => {
-                                    name.to_string()
-                                }
+                        let name = match &field.member {
+                            Member::Named(name) => name.to_string(),
 
-                                Member::Unnamed(index) => {
-                                    index.index.to_string()
-                                }
-                            };
+                            Member::Unnamed(index) => index.index.to_string(),
+                        };
 
-                        let value =
-                            self.expression(
-                                &field.expr,
-                                indent,
-                            )?;
+                        let value = self.expression(&field.expr, indent)?;
 
-                        Ok(format!(
-                            "{name}: {value}"
-                        ))
+                        Ok(format!("{name}: {value}"))
                     })
-                    .collect::<Result<
-                        Vec<_>,
-                        Box<dyn Error>,
-                    >>()?;
+                    .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
 
                 /*
                  * TransportError::MessageTooLarge {
@@ -899,107 +845,81 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 if segments.len() >= 2
                     && segments
                         .first()
-                        .map(|segment| {
-                            segment != "Self"
-                        })
+                        .map(|segment| segment != "Self")
                         .unwrap_or(false)
                 {
-                    return Ok(format!(
-                        "{{ {last}: {{ {} }} }}",
-                        fields.join(", "),
-                    ));
+                    return Ok(format!("{{ {last}: {{ {} }} }}", fields.join(", "),));
                 }
 
-                let typescript_type =
-                    if last == "Self" {
-                        self.owner
-                            .clone()
-                            .ok_or(
-                                "Self struct expression used outside impl",
-                            )?
-                    } else {
-                        last
-                    };
+                let typescript_type = if last == "Self" {
+                    self.owner
+                        .clone()
+                        .ok_or("Self struct expression used outside impl")?
+                } else {
+                    last
+                };
 
                 Ok(format!(
                     "new {typescript_type}({{ {} }})",
                     fields.join(", "),
                 ))
-            },
+            }
 
+            Expr::If(expression) => {
+                if expression.else_branch.is_none() {
+                    return Err("value-producing if requires an else branch".into());
+                }
 
-            Expr::If(_) => Err(
+                let body = self.if_statement(expression, indent + 2, true)?;
 
+                Ok(format!("(() => {{\n{}{}}})()", body, " ".repeat(indent)))
+            }
 
-                "reachable value-producing Rust if expression requires dedicated value-flow transpilation"
+            Expr::Match(expression) => {
+                let body = self.match_statement(expression, indent + 2, true)?;
 
-
-                    .into(),
-
-
-            ),
-
-
+                Ok(format!("(() => {{\n{}{}}})()", body, " ".repeat(indent)))
+            }
 
             Expr::Closure(closure) => {
-                let parameters =
-                    closure.inputs
-                        .iter()
-                        .enumerate()
-                        .map(|(index, pattern)| {
-                            if matches!(pattern, Pat::Wild(_)) {
-                                Ok(format!("_unused{index}"))
-                            } else {
-                                Self::pattern(pattern)
-                            }
-                        })
-                        .collect::<Result<
-                            Vec<_>,
-                            _,
-                        >>()?;
+                let parameters = closure
+                    .inputs
+                    .iter()
+                    .enumerate()
+                    .map(|(index, pattern)| {
+                        if matches!(pattern, Pat::Wild(_))
+                            || matches!(
+                                pattern,
+                                Pat::Tuple(tuple) if tuple.elems.is_empty()
+                            )
+                        {
+                            Ok(format!("_unused{index}"))
+                        } else {
+                            Self::pattern(pattern)
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
 
-                let body =
-                    self.expression(
-                        &closure.body,
-                        indent,
-                    )?;
+                let body = self.expression(&closure.body, indent)?;
 
                 if body.contains("__rust_result.take(") {
                     return Err(
-                        "question-mark propagation inside closures is not supported yet"
-                            .into(),
+                        "question-mark propagation inside closures is not supported yet".into(),
                     );
                 }
 
-                Ok(format!(
-                    "({}) => ({body})",
-                    parameters.join(", "),
-                ))
+                Ok(format!("({}) => ({body})", parameters.join(", "),))
             }
 
-            Expr::Cast(_) => Err(
-                "reachable Rust cast requires a semantic conversion rule".into(),
-            ),
+            Expr::Cast(_) => Err("reachable Rust cast requires a semantic conversion rule".into()),
 
             Expr::Block(block) => {
-                let body =
-                    self.block(
-                        &block.block,
-                        indent + 2,
-                    )?;
+                let body = self.block(&block.block, indent + 2)?;
 
-                Ok(format!(
-                    "(() => {{\n{}{}}})()",
-                    body,
-                    " ".repeat(indent),
-                ))
+                Ok(format!("(() => {{\n{}{}}})()", body, " ".repeat(indent),))
             }
 
-            Expr::Macro(value) => {
-                self.macro_expression(
-                    &value.mac,
-                )
-            }
+            Expr::Macro(value) => self.macro_expression(&value.mac),
 
             other => Err(format!(
                 "unsupported reachable Rust expression: {}",
@@ -1014,17 +934,43 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         indent: usize,
         return_tail: bool,
     ) -> Result<String, Box<dyn Error>> {
-        if matches!(expression.cond.as_ref(), Expr::Let(_)) {
-            return Err("reachable if-let requires dedicated pattern transpilation".into());
-        }
-
         let pad = " ".repeat(indent);
 
-        let condition = self.expression(&expression.cond, indent)?;
+        let bindings = self.expression_types.bindings();
+
+        let (prefix, condition, declarations) = if let Expr::Let(pattern) = expression.cond.as_ref()
+        {
+            let value = self.expression(&pattern.expr, indent)?;
+            let inferred = self.expression_types.infer(&pattern.expr);
+            let temporary = self.temporary("if_let");
+
+            let (condition, declarations, _) =
+                self.match_pattern(&pattern.pat, &temporary, indent)?;
+
+            self.expression_types.bind(&pattern.pat, inferred);
+
+            (
+                format!("{pad}const {temporary} = {value};\n"),
+                condition,
+                declarations,
+            )
+        } else {
+            (
+                String::new(),
+                self.expression(&expression.cond, indent)?,
+                Vec::new(),
+            )
+        };
 
         let then_body = self.block_with_tail(&expression.then_branch, indent + 2, return_tail)?;
 
-        let mut output = format!("{pad}if ({condition}) {{\n");
+        self.expression_types.restore_bindings(bindings);
+
+        let mut output = format!("{prefix}{pad}if ({condition}) {{\n");
+
+        for declaration in declarations {
+            output.push_str(&format!("{}{declaration}\n", " ".repeat(indent + 2)));
+        }
 
         output.push_str(&then_body);
 
@@ -1080,67 +1026,80 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         indent: usize,
     ) -> Result<String, Box<dyn Error>> {
         let pad = " ".repeat(indent);
-
+        let inferred = self.expression_types.infer(value);
         let value_expression = self.expression(value, indent)?;
-
         let temporary = self.temporary("let_else");
+
+        let (condition, bindings, wildcard) = self.match_pattern(pattern, &temporary, indent)?;
+
+        if wildcard {
+            return Err("let-else requires a refutable pattern".into());
+        }
 
         let diverge_expression = match diverge {
             Expr::Block(block) => self.block_with_tail(&block.block, indent + 2, false)?,
 
-            expression => {
-                format!(
-                    "{}{};\n",
-                    " ".repeat(indent + 2,),
-                    self.expression(expression, indent + 2,)?,
-                )
-            }
+            expression => format!(
+                "{}{};\n",
+                " ".repeat(indent + 2),
+                self.expression(expression, indent + 2)?,
+            ),
         };
 
-        match pattern {
-            Pat::TupleStruct(tuple) => {
-                let variant = tuple
-                    .path
-                    .segments
-                    .last()
-                    .ok_or("let-else tuple variant has no name")?
-                    .ident
-                    .to_string();
+        let mut output = format!(
+            "{pad}const {temporary} = {value_expression};\n\
+             {pad}if (!({condition})) {{\n\
+             {diverge_expression}\
+             {pad}}}\n"
+        );
 
-                if tuple.elems.len() != 1 {
-                    return Err(
-                        "let-else tuple variants with more than one field are not supported yet"
-                            .into(),
-                    );
-                }
-
-                let binding = Self::pattern(tuple.elems.first().expect("one pattern"))?;
-
-                if variant == "Some" {
-                    return Ok(format!(
-                        "{pad}const {temporary} = {value_expression};\n\
-                         {pad}if ({temporary} === null) {{\n\
-                         {diverge_expression}\
-                         {pad}}}\n\
-                         {pad}const {binding} = {temporary};\n"
-                    ));
-                }
-
-                Ok(format!(
-                    "{pad}const {temporary} = {value_expression};\n\
-                     {pad}if (typeof {temporary} !== \"object\" || {temporary} === null || {variant:?} in {temporary} === false) {{\n\
-                     {diverge_expression}\
-                     {pad}}}\n\
-                     {pad}const {binding} = ({temporary} as Record<string, unknown>)[{variant:?}];\n"
-                ))
-            }
-
-            _ => Err(format!(
-                "unsupported reachable let-else pattern: {}",
-                quote::ToTokens::to_token_stream(pattern,),
-            )
-            .into()),
+        for binding in bindings {
+            output.push_str(&format!("{pad}{binding}\n"));
         }
+
+        self.expression_types.bind(pattern, inferred);
+
+        Ok(output)
+    }
+
+    fn for_statement(
+        &mut self,
+        expression: &syn::ExprForLoop,
+        indent: usize,
+    ) -> Result<String, Box<dyn Error>> {
+        if expression.label.is_some() {
+            return Err("labelled for loops are not supported yet".into());
+        }
+
+        let pad = " ".repeat(indent);
+        let pattern = Self::pattern(&expression.pat)?;
+        let inferred = self.expression_types.iterator_element(&expression.expr);
+        let receiver = self.expression_types.infer(&expression.expr);
+        let value = self.expression(&expression.expr, indent)?;
+
+        let iterable = match receiver
+            .as_ref()
+            .and_then(RustExpressionTypes::type_name)
+            .as_deref()
+        {
+            Some("BTreeMap") => format!("rustBTreeEntries({value})"),
+
+            Some("HashMap" | "Vec" | "RustIterator") => value,
+
+            _ => return Err("unsupported Rust for-loop iterator type".into()),
+        };
+
+        let bindings = self.expression_types.bindings();
+
+        self.expression_types.bind(&expression.pat, inferred);
+
+        let body = self.block_with_tail(&expression.body, indent + 2, false)?;
+
+        self.expression_types.restore_bindings(bindings);
+
+        Ok(format!(
+            "{pad}for (const {pattern} of {iterable}) {{\n{body}{pad}}}\n"
+        ))
     }
 
     fn loop_statement(
@@ -1171,12 +1130,25 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         let mut first = true;
 
+        let inferred = self.expression_types.infer(&expression.expr);
+        let mut has_wildcard = false;
+
         for arm in &expression.arms {
+            let saved = self.expression_types.bindings();
+
+            self.expression_types.bind(&arm.pat, inferred.clone());
+
             let (condition, bindings, wildcard) =
                 self.match_pattern(&arm.pat, &temporary, indent)?;
 
             if wildcard {
-                output.push_str(&format!("{pad}else {{\n"));
+                has_wildcard = true;
+
+                if first {
+                    output.push_str(&format!("{pad}{{\n"));
+                } else {
+                    output.push_str(&format!("{pad}else {{\n"));
+                }
             } else if first {
                 output.push_str(&format!("{pad}if ({condition}) {{\n"));
             } else {
@@ -1209,7 +1181,15 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
             output.push_str(&format!("{pad}}}\n"));
 
+            self.expression_types.restore_bindings(saved);
+
             first = false;
+        }
+
+        if !has_wildcard && !first {
+            output.push_str(&format!(
+                "{pad}else {{ throw new Error(\"non-exhaustive Rust match\"); }}\n"
+            ));
         }
 
         Ok(output)
@@ -1318,6 +1298,25 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         self.expression(expression, indent)
     }
 
+    fn integer_bounds(name: &str) -> Result<(String, String), Box<dyn Error>> {
+        if !RustExpressionTypes::integer(name) {
+            return Err(format!("unsupported integer bounds: {name}").into());
+        }
+
+        let width = name[1..].parse::<u16>()?;
+
+        if name.starts_with('i') {
+            let shift = width - 1;
+
+            Ok((
+                format!("-(1n << {shift}n)"),
+                format!("((1n << {shift}n) - 1n)"),
+            ))
+        } else {
+            Ok(("0n".to_owned(), format!("((1n << {width}n) - 1n)")))
+        }
+    }
+
     fn integer_constructor(&mut self, name: &str, value: &str) -> Result<String, Box<dyn Error>> {
         let numeric_type = RustTypeTranspiledIntoTs::from_rust_ident(name)
             .ok_or("integer type has no canonical mapping")?;
@@ -1369,7 +1368,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             return Ok(None);
         };
 
-        if !RustExpressionTypes::integer(name) {
+        if !RustExpressionTypes::integer(name) && !matches!(name.as_str(), "usize" | "isize") {
             return Ok(None);
         }
 
@@ -1409,6 +1408,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         if comparison {
             return Ok(Some(format!("({operation})")));
+        }
+
+        if matches!(name.as_str(), "usize" | "isize") {
+            return Err("pointer-sized arithmetic requires a target-width conversion rule".into());
         }
 
         let value = self.integer_constructor(name, &operation)?;
@@ -1470,6 +1473,14 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         }
 
         match segments.join("::").as_str() {
+            "ExitCode::SUCCESS" | "std::process::ExitCode::SUCCESS" => {
+                return Ok("0".to_owned());
+            }
+
+            "ExitCode::FAILURE" | "std::process::ExitCode::FAILURE" => {
+                return Ok("1".to_owned());
+            }
+
             "Ipv4Addr::LOCALHOST" | "std::net::Ipv4Addr::LOCALHOST" => {
                 return Ok("\"127.0.0.1\"".to_owned());
             }
@@ -1530,7 +1541,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         }
     }
 
-    fn macro_expression(&self, mac: &syn::Macro) -> Result<String, Box<dyn Error>> {
+    fn macro_expression(&mut self, mac: &syn::Macro) -> Result<String, Box<dyn Error>> {
         let name = mac
             .path
             .segments
@@ -1540,12 +1551,116 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             .to_string();
 
         match name.as_str() {
+            "println" | "eprintln" => self.print_expression(mac, name == "eprintln"),
+
             "panic" | "todo" | "unreachable" => {
                 Ok("(() => { throw new Error(\"Rust panic\"); })()".to_owned())
             }
 
             _ => Err(format!("unsupported reachable Rust macro: {name}!").into()),
         }
+    }
+
+    fn print_expression(
+        &mut self,
+        mac: &syn::Macro,
+        stderr: bool,
+    ) -> Result<String, Box<dyn Error>> {
+        let arguments = syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated
+            .parse2(mac.tokens.clone())?;
+
+        let destination = if stderr {
+            "console.error"
+        } else {
+            "console.log"
+        };
+
+        if arguments.is_empty() {
+            return Ok(format!("{destination}()"));
+        }
+
+        let mut arguments = arguments.iter();
+
+        let Some(Expr::Lit(ExprLit {
+            lit: Lit::Str(format),
+            ..
+        })) = arguments.next()
+        else {
+            return Err("format macro requires a literal format string".into());
+        };
+
+        let text = format.value();
+
+        let mut characters = text.chars().peekable();
+        let mut literal = String::new();
+        let mut fragments = Vec::new();
+
+        while let Some(character) = characters.next() {
+            match character {
+                '{' if characters.peek() == Some(&'{') => {
+                    characters.next();
+                    literal.push('{');
+                }
+
+                '}' if characters.peek() == Some(&'}') => {
+                    characters.next();
+                    literal.push('}');
+                }
+
+                '{' => {
+                    fragments.push(format!("{literal:?}"));
+                    literal.clear();
+
+                    let mut placeholder = String::new();
+
+                    loop {
+                        match characters.next() {
+                            Some('}') => break,
+
+                            Some(character) => placeholder.push(character),
+
+                            None => return Err("unterminated format placeholder".into()),
+                        }
+                    }
+
+                    let (name, specification) =
+                        placeholder.split_once(':').unwrap_or((&placeholder, ""));
+
+                    if !matches!(specification, "" | "?") {
+                        return Err(
+                            format!("unsupported format specification: {specification}").into()
+                        );
+                    }
+
+                    let expression = if name.is_empty() {
+                        arguments
+                            .next()
+                            .ok_or("missing positional format argument")?
+                            .clone()
+                    } else {
+                        let identifier = syn::parse_str::<syn::Ident>(name)?;
+
+                        syn::parse_quote!(#identifier)
+                    };
+
+                    let value = self.expression(&expression, 0)?;
+
+                    fragments.push(format!("String({value})"));
+                }
+
+                '}' => return Err("unmatched format closing brace".into()),
+
+                character => literal.push(character),
+            }
+        }
+
+        if arguments.next().is_some() {
+            return Err("unused positional format argument".into());
+        }
+
+        fragments.push(format!("{literal:?}"));
+
+        Ok(format!("{destination}({})", fragments.join(" + ")))
     }
 
     fn pattern(pattern: &Pat) -> Result<String, Box<dyn Error>> {

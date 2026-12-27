@@ -24,6 +24,28 @@ impl TypeScriptValidator {
         }
     }
 
+    pub(crate) fn validate_project(package_root: &Path) -> Result<(), Box<dyn Error>> {
+        let executable = Self::find_tsc(package_root)
+            .ok_or("TypeScript validation requires an existing tsc executable")?;
+
+        let output = Command::new(executable)
+            .arg("--build")
+            .arg("tsconfig.json")
+            .current_dir(package_root)
+            .output()?;
+
+        if output.status.success() {
+            return Ok(());
+        }
+
+        Err(format!(
+            "generated TypeScript project validation failed:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        )
+        .into())
+    }
+
     fn validate_tsc(package_root: &Path) -> Result<(), Box<dyn Error>> {
         let executable = Self::find_tsc(package_root).ok_or(
             "TypeScript validation requires tsc, but no existing tsc executable was found",
