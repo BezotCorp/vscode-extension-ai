@@ -45,3 +45,27 @@ pub(crate) use u32_ts::U32Ts;
 pub(crate) use u64_ts::U64Ts;
 pub(crate) use u128_ts::U128Ts;
 pub(crate) use usize_ts::UsizeTs;
+
+mod rust_option_ts;
+pub(crate) use rust_option_ts::RustOptionTs;
+
+mod rust_vec_ts;
+pub(crate) use rust_vec_ts::RustVecTs;
+
+mod rust_iterator_ts;
+pub(crate) use rust_iterator_ts::RustIteratorTs;
+
+mod rust_map_ts;
+pub(crate) use rust_map_ts::RustMapTs;
+
+mod rust_b_tree_map_ts;
+pub(crate) use rust_b_tree_map_ts::RustBTreeMapTs;
+
+mod rust_string_ts;
+pub(crate) use rust_string_ts::RustStringTs;
+
+mod rust_integer_ts;
+pub(crate) use rust_integer_ts::RustIntegerTs;
+
+mod f64_ts;
+pub(crate) use f64_ts::F64Ts;

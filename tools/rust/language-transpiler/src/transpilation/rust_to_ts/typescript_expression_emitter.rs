@@ -188,16 +188,21 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             }
 
             Expr::Lit(expression) => {
+                if let Lit::Float(value) = &expression.lit
+                    && value.suffix() == "f32"
+                {
+                    self.numeric_types.insert(RustTypeTranspiledIntoTs::F32);
+
+                    return Ok(format!("f32.castFloat({})", value.base10_digits(),));
+                }
+
                 if let Lit::Int(value) = &expression.lit
-                    && RustInteger::parse(value.suffix()).is_some()
+                    && (RustInteger::parse(value.suffix()).is_some()
+                        || matches!(value.suffix(), "usize" | "isize"))
                 {
                     return self.integer_constructor(
                         value.suffix(),
-                        &if RustInteger::parse(value.suffix()).is_some_and(RustInteger::is_bigint) {
-                            format!("{}n", value.base10_digits())
-                        } else {
-                            value.base10_digits().to_owned()
-                        },
+                        &format!("{}n", value.base10_digits()),
                     );
                 }
 
@@ -218,6 +223,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                             Some("BTreeMap" | "HashMap") => {
                                 return Ok("new Map()".to_owned());
+                            }
+
+                            Some("BTreeSet" | "HashSet") => {
+                                return Ok("new Set()".to_owned());
                             }
 
                             _ => {}
@@ -351,10 +360,19 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 let method = call.method.to_string();
 
                 match method.as_str() {
-                    "checked_add" | "checked_sub"
-                        if receiver_kind
-                            .as_deref()
-                            .is_some_and(|name| RustInteger::parse(name).is_some()) =>
+                    "as_str" if matches!(receiver_kind.as_deref(), Some("String" | "str")) => {
+                        if !arguments.is_empty() {
+                            return Err("as_str takes no arguments".into());
+                        }
+
+                        Ok(receiver)
+                    }
+
+                    "checked_add" | "checked_sub" | "checked_mul" | "checked_div"
+                    | "checked_rem"
+                        if receiver_kind.as_deref().is_some_and(|name| {
+                            RustInteger::parse(name).is_some() || matches!(name, "usize" | "isize")
+                        }) =>
                     {
                         if arguments.len() != 1 {
                             return Err("checked arithmetic requires one argument".into());
@@ -364,23 +382,29 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             .as_deref()
                             .ok_or("integer receiver has no type")?;
 
-                        let bounds = TypeScriptIntegerBounds::of(
-                            RustInteger::parse(name)
-                                .ok_or_else(|| format!("unsupported integer bounds: {name}"))?,
-                        );
-                        let (minimum, maximum) = (bounds.minimum(), bounds.maximum());
-                        let constructor = self.integer_constructor(name, "value")?;
-                        let operator = if method == "checked_add" { "+" } else { "-" };
+                        let numeric_type = RustTypeTranspiledIntoTs::from_rust_ident(name)
+                            .ok_or("integer type has no canonical mapping")?;
 
-                        Ok(format!(
-                            "rustCheckedInteger({receiver}, {}, {operator:?}, {minimum}, {maximum}, (value) => {constructor})",
-                            arguments[0],
-                        ))
+                        self.numeric_types.insert(numeric_type);
+
+                        let operation = match method.as_str() {
+                            "checked_add" => "checkedAdd",
+                            "checked_sub" => "checkedSub",
+                            "checked_mul" => "checkedMul",
+                            "checked_div" => "checkedDiv",
+                            "checked_rem" => "checkedRem",
+                            _ => unreachable!(),
+                        };
+
+                        let argument = self.integer_operand(&call.args[0], name, indent)?;
+
+                        Ok(format!("{name}.{operation}({receiver}, {argument})"))
                     }
 
                     "unsigned_abs"
                         if receiver_kind.as_deref().is_some_and(|name| {
                             RustInteger::parse(name).is_some_and(RustInteger::is_signed)
+                                || name == "isize"
                         }) =>
                     {
                         if !arguments.is_empty() {
@@ -393,30 +417,94 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                         let unsigned = format!("u{}", &name[1..]);
 
-                        let constructor =
-                            self.integer_constructor(&unsigned, "value < 0n ? -value : value")?;
+                        let numeric_type = RustTypeTranspiledIntoTs::from_rust_ident(&unsigned)
+                            .ok_or("unsigned integer type has no canonical mapping")?;
 
-                        Ok(format!(
-                            "((value: bigint) => {constructor})(BigInt({receiver}))"
-                        ))
+                        self.numeric_types.insert(numeric_type);
+
+                        Ok(format!("{unsigned}.fromUnsignedAbs({receiver})"))
                     }
 
-                    "get" | "insert"
+                    "get" | "insert" | "remove"
                         if matches!(receiver_kind.as_deref(), Some("BTreeMap" | "HashMap")) =>
                     {
-                        let expected = if method == "get" { 1 } else { 2 };
+                        let expected = if method == "insert" { 2 } else { 1 };
 
                         if arguments.len() != expected {
                             return Err("invalid Rust map argument count".into());
                         }
 
-                        let helper = if method == "get" {
-                            "rustMapGet"
-                        } else {
-                            "rustMapInsert"
+                        let helper = match method.as_str() {
+                            "get" => "rustMapGet",
+                            "insert" => "rustMapInsert",
+                            "remove" => "rustMapRemove",
+                            _ => unreachable!(),
                         };
 
                         Ok(format!("{helper}({receiver}, {})", arguments.join(", "),))
+                    }
+
+                    "contains_key"
+                        if matches!(receiver_kind.as_deref(), Some("BTreeMap" | "HashMap")) =>
+                    {
+                        if arguments.len() != 1 {
+                            return Err("map contains_key requires one key".into());
+                        }
+
+                        Ok(format!("{receiver}.has({})", arguments[0]))
+                    }
+
+                    "contains" | "remove"
+                        if matches!(receiver_kind.as_deref(), Some("BTreeSet" | "HashSet")) =>
+                    {
+                        if arguments.len() != 1 {
+                            return Err("set operation requires one value".into());
+                        }
+
+                        let operation = if method == "contains" {
+                            "has"
+                        } else {
+                            "delete"
+                        };
+
+                        Ok(format!("{receiver}.{operation}({})", arguments[0]))
+                    }
+
+                    "clear"
+                        if matches!(
+                            receiver_kind.as_deref(),
+                            Some("BTreeMap" | "HashMap" | "BTreeSet" | "HashSet")
+                        ) =>
+                    {
+                        if !arguments.is_empty() {
+                            return Err("collection clear takes no arguments".into());
+                        }
+
+                        Ok(format!("({receiver}.clear(), null)"))
+                    }
+
+                    "contains" | "starts_with" | "ends_with"
+                        if matches!(receiver_kind.as_deref(), Some("String" | "str")) =>
+                    {
+                        if arguments.len() != 1 {
+                            return Err("string predicate requires one pattern".into());
+                        }
+
+                        let pattern_type = self.expression_types.infer(&call.args[0]);
+                        let pattern_kind = pattern_type.as_ref().and_then(syn::Type::type_name);
+
+                        if !matches!(pattern_kind.as_deref(), Some("String" | "str" | "char")) {
+                            return Err("unsupported Rust string pattern".into());
+                        }
+
+                        let operation = match method.as_str() {
+                            "contains" => "includes",
+                            "starts_with" => "startsWith",
+                            "ends_with" => "endsWith",
+                            _ => unreachable!(),
+                        };
+
+                        Ok(format!("{receiver}.{operation}({})", arguments[0]))
                     }
 
                     "copied" if receiver_kind.as_deref() == Some("Option") => {
@@ -512,7 +600,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("iterator skip requires one count".into());
                         }
 
-                        Ok(format!("rustSkip({receiver}, Number({}))", arguments[0],))
+                        Ok(format!("rustSkip({receiver}, {})", arguments[0]))
                     }
 
                     "and_then" if receiver_kind.as_deref() == Some("Result") => {
@@ -521,6 +609,67 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         }
 
                         Ok(format!("rustAndThen({receiver}, {})", arguments[0]))
+                    }
+
+                    "get" | "truncate" | "push" if receiver_kind.as_deref() == Some("Vec") => {
+                        if arguments.len() != 1 {
+                            return Err("vector operation requires one argument".into());
+                        }
+
+                        let argument = &arguments[0];
+
+                        Ok(match method.as_str() {
+                            "get" => format!("rustVecGet({receiver}, {argument})"),
+                            "truncate" => format!("rustVecTruncate({receiver}, {argument})"),
+                            "push" => format!("({receiver}.push({argument}), null)"),
+                            _ => unreachable!(),
+                        })
+                    }
+
+                    "first" | "last" | "pop" | "clear" | "reverse"
+                        if receiver_kind.as_deref() == Some("Vec") =>
+                    {
+                        if !arguments.is_empty() {
+                            return Err("vector operation takes no arguments".into());
+                        }
+
+                        Ok(match method.as_str() {
+                            "first" => format!("rustVecGet({receiver}, 0)"),
+                            "last" => format!("({receiver}.at(-1) ?? null)"),
+                            "pop" => format!("({receiver}.pop() ?? null)"),
+                            "clear" => format!("rustVecTruncate({receiver}, 0)"),
+                            "reverse" => format!("({receiver}.reverse(), null)"),
+                            _ => unreachable!(),
+                        })
+                    }
+
+                    "take" | "any" | "all" if receiver_kind.as_deref() == Some("RustIterator") => {
+                        if arguments.len() != 1 {
+                            return Err("iterator operation requires one argument".into());
+                        }
+
+                        let helper = match method.as_str() {
+                            "take" => "rustTake",
+                            "any" => "rustAny",
+                            "all" => "rustAll",
+                            _ => unreachable!(),
+                        };
+
+                        Ok(format!("{helper}({receiver}, {})", arguments[0]))
+                    }
+
+                    "count" | "next" if receiver_kind.as_deref() == Some("RustIterator") => {
+                        if !arguments.is_empty() {
+                            return Err("iterator operation takes no arguments".into());
+                        }
+
+                        let helper = if method == "count" {
+                            "rustCount"
+                        } else {
+                            "rustNext"
+                        };
+
+                        Ok(format!("{helper}({receiver})"))
                     }
 
                     "iter" | "iter_mut" if receiver_kind.as_deref() == Some("Vec") => {
@@ -578,6 +727,86 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         }
 
                         Ok(format!("rustCollect({receiver})"))
+                    }
+
+                    "ok_or_else" if receiver_kind.as_deref() == Some("Option") => {
+                        if arguments.len() != 1 {
+                            return Err("Option::ok_or_else requires one argument".into());
+                        }
+
+                        Ok(format!("rustOkOrElse({receiver}, {})", arguments[0]))
+                    }
+
+                    "unwrap_or_else" if receiver_kind.as_deref() == Some("Option") => {
+                        if arguments.len() != 1 {
+                            return Err("Option::unwrap_or_else requires one argument".into());
+                        }
+
+                        Ok(format!(
+                            "rustOptionUnwrapOrElse({receiver}, {})",
+                            arguments[0]
+                        ))
+                    }
+
+                    "and_then" if receiver_kind.as_deref() == Some("Option") => {
+                        if arguments.len() != 1 {
+                            return Err("Option::and_then requires one argument".into());
+                        }
+
+                        Ok(format!("rustOptionAndThen({receiver}, {})", arguments[0]))
+                    }
+
+                    "or_else" if receiver_kind.as_deref() == Some("Option") => {
+                        if arguments.len() != 1 {
+                            return Err("Option::or_else requires one argument".into());
+                        }
+
+                        Ok(format!("rustOptionOrElse({receiver}, {})", arguments[0]))
+                    }
+
+                    "filter" if receiver_kind.as_deref() == Some("Option") => {
+                        if arguments.len() != 1 {
+                            return Err("Option::filter requires one argument".into());
+                        }
+
+                        Ok(format!("rustOptionFilter({receiver}, {})", arguments[0]))
+                    }
+
+                    "or" if receiver_kind.as_deref() == Some("Option") => {
+                        if arguments.len() != 1 {
+                            return Err("Option::or requires one argument".into());
+                        }
+
+                        Ok(format!("rustOptionOr({receiver}, {})", arguments[0]))
+                    }
+
+                    "unwrap_or_else" if receiver_kind.as_deref() == Some("Result") => {
+                        if arguments.len() != 1 {
+                            return Err("Result::unwrap_or_else requires one argument".into());
+                        }
+
+                        Ok(format!(
+                            "rustResultUnwrapOrElse({receiver}, {})",
+                            arguments[0]
+                        ))
+                    }
+
+                    "or_else" if receiver_kind.as_deref() == Some("Result") => {
+                        if arguments.len() != 1 {
+                            return Err("Result::or_else requires one argument".into());
+                        }
+
+                        Ok(format!("rustResultOrElse({receiver}, {})", arguments[0]))
+                    }
+
+                    "is_ok" | "is_err" if receiver_kind.as_deref() == Some("Result") => {
+                        if !arguments.is_empty() {
+                            return Err("Result predicate takes no arguments".into());
+                        }
+
+                        let variant = if method == "is_ok" { "Ok" } else { "Err" };
+
+                        Ok(format!("({variant:?} in {receiver})"))
                     }
 
                     "ok_or" if receiver_kind.as_deref() == Some("Option") => {
@@ -642,6 +871,15 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                     "len" => Ok(format!("rustLen({receiver})")),
 
+                    "is_empty"
+                        if matches!(
+                            receiver_kind.as_deref(),
+                            Some("BTreeMap" | "HashMap" | "BTreeSet" | "HashSet")
+                        ) =>
+                    {
+                        Ok(format!("({receiver}.size === 0)"))
+                    }
+
                     "is_empty" => Ok(format!("({receiver}.length === 0)")),
 
                     "is_some" => Ok(format!("({receiver} !== null)")),
@@ -691,6 +929,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     return Ok(value);
                 }
 
+                if let Some(value) = self.float_binary(binary, indent)? {
+                    return Ok(value);
+                }
+
                 let operator = match binary.op {
                     BinOp::Add(_) => "+",
                     BinOp::Sub(_) => "-",
@@ -737,6 +979,54 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             }
 
             Expr::Unary(unary) => {
+                let name = self
+                    .expression_types
+                    .infer(&unary.expr)
+                    .as_ref()
+                    .and_then(syn::Type::type_name);
+
+                if let Some(name) = name.as_deref() {
+                    let integer =
+                        RustInteger::parse(name).is_some() || matches!(name, "usize" | "isize");
+
+                    if integer && matches!(unary.op, UnOp::Neg(_) | UnOp::Not(_)) {
+                        let numeric_type = RustTypeTranspiledIntoTs::from_rust_ident(name)
+                            .ok_or("integer type has no canonical mapping")?;
+
+                        self.numeric_types.insert(numeric_type);
+
+                        // A signed minimum literal must be constructed
+                        // directly, without constructing its positive magnitude.
+                        if matches!(unary.op, UnOp::Neg(_))
+                            && let Expr::Lit(literal) = unary.expr.as_ref()
+                            && let Lit::Int(value) = &literal.lit
+                        {
+                            return self.integer_constructor(
+                                name,
+                                &format!("-{}n", value.base10_digits()),
+                            );
+                        }
+
+                        let value = self.expression(&unary.expr, indent)?;
+
+                        let operation = if matches!(unary.op, UnOp::Neg(_)) {
+                            "negate"
+                        } else {
+                            "bitwiseNot"
+                        };
+
+                        return Ok(format!("{name}.{operation}({value})"));
+                    }
+
+                    if name == "f32" && matches!(unary.op, UnOp::Neg(_)) {
+                        self.numeric_types.insert(RustTypeTranspiledIntoTs::F32);
+
+                        let value = self.expression(&unary.expr, indent)?;
+
+                        return Ok(format!("f32.negate({value})"));
+                    }
+                }
+
                 let operator = match unary.op {
                     UnOp::Deref(_) => "",
                     UnOp::Not(_) => "!",
@@ -957,7 +1247,72 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 Ok(format!("({}) => ({body})", parameters.join(", "),))
             }
 
-            Expr::Cast(_) => Err("reachable Rust cast requires a semantic conversion rule".into()),
+            Expr::Cast(cast) => {
+                let source = self
+                    .expression_types
+                    .infer(&cast.expr)
+                    .as_ref()
+                    .and_then(syn::Type::type_name)
+                    .ok_or("cannot resolve Rust cast source type")?;
+
+                let destination = syn::Type::type_name(&cast.ty)
+                    .ok_or("cannot resolve Rust cast destination type")?;
+
+                if matches!(destination.as_str(), "f32" | "f64") {
+                    let integer = RustInteger::parse(&source).is_some()
+                        || matches!(source.as_str(), "usize" | "isize");
+                    let float = matches!(source.as_str(), "f32" | "f64");
+
+                    if !integer && !float {
+                        return Err(format!("unsupported Rust cast source: {source}").into());
+                    }
+
+                    let value = self.expression(&cast.expr, indent)?;
+
+                    if destination == "f64" {
+                        return Ok(if integer {
+                            crate::language_mappings::F64Ts::cast_integer(&value)
+                        } else {
+                            crate::language_mappings::F64Ts::cast_float(&value)
+                        });
+                    }
+
+                    self.numeric_types.insert(RustTypeTranspiledIntoTs::F32);
+
+                    let operation = if integer { "castInteger" } else { "castFloat" };
+
+                    return Ok(format!("f32.{operation}({value})"));
+                }
+
+                if RustInteger::parse(&destination).is_none()
+                    && !matches!(destination.as_str(), "usize" | "isize")
+                {
+                    return Err(format!("unsupported Rust cast destination: {destination}").into());
+                }
+
+                let operation = if RustInteger::parse(&source).is_some()
+                    || matches!(source.as_str(), "usize" | "isize")
+                {
+                    "castInteger"
+                } else {
+                    match source.as_str() {
+                        "f32" | "f64" => "castFloat",
+                        "bool" => "castBoolean",
+                        _ => {
+                            return Err(format!("unsupported Rust cast source: {source}").into());
+                        }
+                    }
+                };
+
+                let numeric_type = RustTypeTranspiledIntoTs::from_rust_ident(&destination)
+                    .ok_or("integer type has no canonical mapping")?;
+
+                self.numeric_types.insert(numeric_type);
+
+                let value = self.expression(&cast.expr, indent)?;
+
+                Ok(format!("{destination}.{operation}({value})"))
+            }
 
             Expr::Block(block) => {
                 let body = self.block(&block.block, indent + 2)?;
@@ -1182,6 +1537,18 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         let mut output = format!("{pad}const {temporary} = {value};\n");
 
+        let guarded = expression
+            .arms
+            .iter()
+            .any(|arm| matches!(&arm.pat, Pat::Guard(_)));
+        let selected = if guarded {
+            let selected = self.temporary("match_selected");
+            output.push_str(&format!("{pad}let {selected} = false;\n"));
+            Some(selected)
+        } else {
+            None
+        };
+
         let mut first = true;
 
         let inferred = self.expression_types.infer(&expression.expr);
@@ -1191,12 +1558,19 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             let saved = self.expression_types.bindings();
             let saved_identifiers = self.identifiers.bindings();
 
-            self.expression_types.bind(&arm.pat, inferred.clone());
+            let (pattern, guard) = match &arm.pat {
+                Pat::Guard(guarded) => (guarded.pat.as_ref(), Some(guarded.guard.as_ref())),
+                pattern => (pattern, None),
+            };
+
+            self.expression_types.bind(pattern, inferred.clone());
 
             let (condition, bindings, wildcard) =
-                self.match_pattern(&arm.pat, &temporary, indent)?;
+                self.match_pattern(pattern, &temporary, indent)?;
 
-            if wildcard {
+            if let Some(selected) = &selected {
+                output.push_str(&format!("{pad}if (!{selected} && ({condition})) {{\n"));
+            } else if wildcard {
                 has_wildcard = true;
 
                 if first {
@@ -1214,24 +1588,47 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 output.push_str(&format!("{}{binding}\n", " ".repeat(indent + 2,),));
             }
 
+            let mut body_indent = indent + 2;
+
+            if let Some(guard) = guard {
+                let guard = self.expression(guard, body_indent)?;
+                let body_pad = " ".repeat(body_indent);
+
+                output.push_str(&format!("{body_pad}if ({guard}) {{\n"));
+                body_indent += 2;
+            }
+
+            if let Some(selected) = &selected {
+                let body_pad = " ".repeat(body_indent);
+                output.push_str(&format!("{body_pad}{selected} = true;\n"));
+            }
+
             match arm.body.as_ref() {
                 Expr::Block(block) => {
                     output.push_str(&self.block_with_tail(
                         &block.block,
-                        indent + 2,
+                        body_indent,
                         return_tail,
                     )?);
                 }
 
                 body => {
-                    let body = self.expression(body, indent + 2)?;
+                    let value = self.expression(body, body_indent)?;
+                    let body_pad = " ".repeat(body_indent);
 
-                    if return_tail {
-                        output.push_str(&format!("{}return {body};\n", " ".repeat(indent + 2,),));
+                    if return_tail
+                        && !matches!(body, Expr::Return(_) | Expr::Break(_) | Expr::Continue(_))
+                    {
+                        output.push_str(&format!("{body_pad}return {value};\n"));
                     } else {
-                        output.push_str(&format!("{}{body};\n", " ".repeat(indent + 2,),));
+                        output.push_str(&format!("{body_pad}{value};\n"));
                     }
                 }
+            }
+
+            if guard.is_some() {
+                let guard_pad = " ".repeat(indent + 2);
+                output.push_str(&format!("{guard_pad}}}\n"));
             }
 
             output.push_str(&format!("{pad}}}\n"));
@@ -1242,7 +1639,17 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             first = false;
         }
 
-        if !has_wildcard && !first {
+        if selected.is_some() {
+            if return_tail {
+                output.push_str(&format!(
+                    "{pad}throw new Error(\"non-exhaustive Rust match\");\n"
+                ));
+            } else if let Some(selected) = &selected {
+                output.push_str(&format!(
+                    "{pad}if (!{selected}) {{ throw new Error(\"non-exhaustive Rust match\"); }}\n"
+                ));
+            }
+        } else if !has_wildcard && !first {
             output.push_str(&format!(
                 "{pad}else {{ throw new Error(\"non-exhaustive Rust match\"); }}\n"
             ));
@@ -1259,6 +1666,15 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
     ) -> Result<(String, Vec<String>, bool), Box<dyn Error>> {
         match pattern {
             Pat::Wild(_) => Ok(("true".to_owned(), Vec::new(), true)),
+
+            Pat::Ident(identifier)
+                if identifier.ident == "None"
+                    && identifier.subpat.is_none()
+                    && identifier.by_ref.is_none()
+                    && identifier.mutability.is_none() =>
+            {
+                Ok((format!("{value} === null"), Vec::new(), false))
+            }
 
             Pat::Path(path) => {
                 let variant = path
@@ -1360,28 +1776,134 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         self.numeric_types.insert(numeric_type);
 
-        if RustInteger::parse(name).is_some_and(RustInteger::is_bigint) {
-            Ok(format!("{name}(BigInt({value}))"))
-        } else {
-            Ok(format!("{name}(Number({value}))"))
-        }
+        Ok(format!("{name}.fromInteger({value})"))
     }
 
     fn integer_operand(
         &mut self,
         expression: &Expr,
+        name: &str,
         indent: usize,
     ) -> Result<String, Box<dyn Error>> {
-        if let Expr::Lit(literal) = expression
-            && let Lit::Int(value) = &literal.lit
-            && value.suffix().is_empty()
-        {
-            return Ok(format!("{}n", value.base10_digits()));
+        match expression {
+            Expr::Paren(value) => self.integer_operand(&value.expr, name, indent),
+
+            Expr::Group(value) => self.integer_operand(&value.expr, name, indent),
+
+            Expr::Lit(literal) => {
+                if let Lit::Int(value) = &literal.lit
+                    && value.suffix().is_empty()
+                {
+                    return self.integer_constructor(name, &format!("{}n", value.base10_digits()));
+                }
+
+                self.expression(expression, indent)
+            }
+
+            Expr::Unary(unary) => {
+                if matches!(unary.op, UnOp::Neg(_))
+                    && let Expr::Lit(literal) = unary.expr.as_ref()
+                    && let Lit::Int(value) = &literal.lit
+                    && value.suffix().is_empty()
+                {
+                    return self.integer_constructor(name, &format!("-{}n", value.base10_digits()));
+                }
+
+                self.expression(expression, indent)
+            }
+
+            _ => self.expression(expression, indent),
+        }
+    }
+
+    fn float_binary(
+        &mut self,
+        binary: &syn::ExprBinary,
+        indent: usize,
+    ) -> Result<Option<String>, Box<dyn Error>> {
+        let left_type = self
+            .expression_types
+            .infer(&binary.left)
+            .as_ref()
+            .and_then(syn::Type::type_name);
+
+        let right_type = self
+            .expression_types
+            .infer(&binary.right)
+            .as_ref()
+            .and_then(syn::Type::type_name);
+
+        let Some(name) = left_type.as_ref().or(right_type.as_ref()) else {
+            return Ok(None);
+        };
+
+        if name != "f32" {
+            return Ok(None);
         }
 
-        let value = self.expression(expression, indent)?;
+        if let (Some(left), Some(right)) = (&left_type, &right_type)
+            && left != right
+        {
+            return Err("floating-point expression requires matching operand types".into());
+        }
 
-        Ok(format!("BigInt({value})"))
+        let (operator, assignment) = match binary.op {
+            BinOp::Add(_) => ("+", false),
+            BinOp::Sub(_) => ("-", false),
+            BinOp::Mul(_) => ("*", false),
+            BinOp::Div(_) => ("/", false),
+            BinOp::Rem(_) => ("%", false),
+
+            BinOp::AddAssign(_) => ("+", true),
+            BinOp::SubAssign(_) => ("-", true),
+            BinOp::MulAssign(_) => ("*", true),
+            BinOp::DivAssign(_) => ("/", true),
+            BinOp::RemAssign(_) => ("%", true),
+
+            _ => return Ok(None),
+        };
+
+        self.numeric_types.insert(RustTypeTranspiledIntoTs::F32);
+
+        let left = self.expression(&binary.left, indent)?;
+        let right = self.expression(&binary.right, indent)?;
+
+        let left = if left_type.is_none() {
+            format!("f32.castFloat({left})")
+        } else {
+            left
+        };
+
+        let right = if right_type.is_none() {
+            format!("f32.castFloat({right})")
+        } else {
+            right
+        };
+
+        let value = format!("f32.arithmetic({left}, {right}, {operator:?})");
+
+        if assignment {
+            let supported_target = match binary.left.as_ref() {
+                Expr::Path(path) => path.path.segments.len() == 1,
+
+                Expr::Field(field) => matches!(
+                    field.base.as_ref(),
+                    Expr::Path(path) if path.path.is_ident("self")
+                ),
+
+                _ => false,
+            };
+
+            if !supported_target {
+                return Err("compound assignment requires a stable Rust assignment target".into());
+            }
+
+            let target = self.expression(&binary.left, indent)?;
+
+            return Ok(Some(format!("({target} = {value}, null)")));
+        }
+
+        Ok(Some(value))
     }
 
     fn integer_binary(
@@ -1416,11 +1938,23 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             BinOp::Div(_) => ("/", false, false),
             BinOp::Rem(_) => ("%", false, false),
 
+            BinOp::BitAnd(_) => ("&", false, false),
+            BinOp::BitOr(_) => ("|", false, false),
+            BinOp::BitXor(_) => ("^", false, false),
+            BinOp::Shl(_) => ("<<", false, false),
+            BinOp::Shr(_) => (">>", false, false),
+
             BinOp::AddAssign(_) => ("+", true, false),
             BinOp::SubAssign(_) => ("-", true, false),
             BinOp::MulAssign(_) => ("*", true, false),
             BinOp::DivAssign(_) => ("/", true, false),
             BinOp::RemAssign(_) => ("%", true, false),
+
+            BinOp::BitAndAssign(_) => ("&", true, false),
+            BinOp::BitOrAssign(_) => ("|", true, false),
+            BinOp::BitXorAssign(_) => ("^", true, false),
+            BinOp::ShlAssign(_) => ("<<", true, false),
+            BinOp::ShrAssign(_) => (">>", true, false),
 
             BinOp::Eq(_) => ("===", false, true),
             BinOp::Ne(_) => ("!==", false, true),
@@ -1432,26 +1966,52 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             _ => return Ok(None),
         };
 
-        if let (Some(left), Some(right)) = (&left_type, &right_type)
+        let shift = matches!(operator, "<<" | ">>");
+
+        if shift {
+            if left_type.is_none() {
+                return Err("cannot resolve Rust shift result type".into());
+            }
+
+            if right_type.as_deref().is_some_and(|name| {
+                RustInteger::parse(name).is_none() && !matches!(name, "usize" | "isize")
+            }) {
+                return Err("Rust shift requires an integer operand".into());
+            }
+        } else if let (Some(left), Some(right)) = (&left_type, &right_type)
             && left != right
         {
             return Err("integer expression requires matching operand types".into());
         }
 
-        let left = self.integer_operand(&binary.left, indent)?;
-        let right = self.integer_operand(&binary.right, indent)?;
+        let left = self.integer_operand(&binary.left, name, indent)?;
 
-        let operation = format!("{left} {operator} {right}");
+        let right_name = if shift {
+            right_type.as_deref().unwrap_or("i32")
+        } else {
+            name
+        };
+
+        let right = self.integer_operand(&binary.right, right_name, indent)?;
+
+        let numeric_type = RustTypeTranspiledIntoTs::from_rust_ident(name)
+            .ok_or("integer type has no canonical mapping")?;
+
+        self.numeric_types.insert(numeric_type);
 
         if comparison {
-            return Ok(Some(format!("({operation})")));
+            return Ok(Some(format!(
+                "({name}.compare({left}, {right}) {operator} 0)"
+            )));
         }
 
-        if matches!(name.as_str(), "usize" | "isize") {
-            return Err("pointer-sized arithmetic requires a target-width conversion rule".into());
-        }
+        let operation = match operator {
+            "&" | "|" | "^" => "bitwise",
+            "<<" | ">>" => "shift",
+            _ => "arithmetic",
+        };
 
-        let value = self.integer_constructor(name, &operation)?;
+        let value = format!("{name}.{operation}({left}, {right}, {operator:?})");
 
         if assignment {
             let supported_target = match binary.left.as_ref() {
@@ -1471,7 +2031,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
             let target = self.expression(&binary.left, indent)?;
 
-            return Ok(Some(format!("({target} = {value})")));
+            return Ok(Some(format!("({target} = {value}, null)")));
         }
 
         Ok(Some(value))

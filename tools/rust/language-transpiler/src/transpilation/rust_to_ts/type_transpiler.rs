@@ -165,8 +165,15 @@ impl<'a> TypeTranspiler<'a> {
 
             "Option" => {
                 let value = segment.single_type_argument()?;
+                let mapped = self.transpile(value)?;
 
-                Ok(TypeScriptType::nullable(self.transpile(value)?))
+                if mapped.expression() == "null" || mapped.expression().ends_with(" | null") {
+                    return Err(
+                        "Option payload cannot share the null representation of None".into(),
+                    );
+                }
+
+                Ok(TypeScriptType::nullable(mapped))
             }
 
             "Vec" => {

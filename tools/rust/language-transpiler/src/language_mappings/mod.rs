@@ -5,3 +5,9 @@ pub(crate) use rust_to_ts::{
     RustName, RustResultTs, RustRuntimeTs, RustTypeTranspiledIntoTs, SocketAddrTs,
     TypeScriptIntegerBounds, TypeScriptNodeRuntime, U8Ts, U16Ts, U32Ts, U64Ts, U128Ts, UsizeTs,
 };
+
+pub(crate) use rust_to_ts::{
+    RustBTreeMapTs, RustIntegerTs, RustIteratorTs, RustMapTs, RustOptionTs, RustStringTs, RustVecTs,
+};
+
+pub(crate) use rust_to_ts::F64Ts;

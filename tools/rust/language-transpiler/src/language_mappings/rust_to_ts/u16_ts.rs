@@ -10,12 +10,22 @@ export type U16 = number & {
   readonly [__rust_u16]: "u16";
 };
 
-export function u16(value: number): U16 {
+function constructU16(value: number): U16 {
   if (!Number.isInteger(value) || value < 0 || value > 65535) {
     throw new RangeError("value is outside the Rust u16 range");
   }
 
-  return value as U16;
+  return (value === 0 ? 0 : value) as U16;
 }
+export const u16 = Object.assign(
+  constructU16,
+  rustIntegerOperations<U16>(
+    (value) => constructU16(Number(value)),
+    constructU16,
+    16,
+    false,
+  ),
+);
+
 "#;
 }

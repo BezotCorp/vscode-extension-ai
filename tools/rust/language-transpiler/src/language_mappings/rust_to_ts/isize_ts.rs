@@ -15,7 +15,7 @@ export type Isize = number & {
   readonly [__rust_isize]: "isize";
 };
 
-export function isize(value: number): Isize {
+function constructIsize(value: number): Isize {
   if (
     !Number.isInteger(value) ||
     value < -32768 ||
@@ -24,8 +24,19 @@ export function isize(value: number): Isize {
     throw new RangeError("value is outside the Rust isize range");
   }
 
-  return value as Isize;
+  return (value === 0 ? 0 : value) as Isize;
 }
+
+export const isize = Object.assign(
+  constructIsize,
+  rustIntegerOperations<Isize>(
+    (value) => constructIsize(Number(value)),
+    constructIsize,
+    16,
+    true,
+  ),
+);
+
 "#
             }
 
@@ -37,7 +48,7 @@ export type Isize = number & {
   readonly [__rust_isize]: "isize";
 };
 
-export function isize(value: number): Isize {
+function constructIsize(value: number): Isize {
   if (
     !Number.isInteger(value) ||
     value < -2147483648 ||
@@ -46,8 +57,19 @@ export function isize(value: number): Isize {
     throw new RangeError("value is outside the Rust isize range");
   }
 
-  return value as Isize;
+  return (value === 0 ? 0 : value) as Isize;
 }
+
+export const isize = Object.assign(
+  constructIsize,
+  rustIntegerOperations<Isize>(
+    (value) => constructIsize(Number(value)),
+    constructIsize,
+    32,
+    true,
+  ),
+);
+
 "#
             }
 
@@ -59,7 +81,11 @@ export type Isize = bigint & {
   readonly [__rust_isize]: "isize";
 };
 
-export function isize(value: bigint): Isize {
+function constructIsize(value: bigint): Isize {
+  if (typeof value !== "bigint") {
+    throw new TypeError("Expected bigint for Rust isize");
+  }
+
   if (
     value < -9223372036854775808n ||
     value > 9223372036854775807n
@@ -69,6 +95,17 @@ export function isize(value: bigint): Isize {
 
   return value as Isize;
 }
+
+export const isize = Object.assign(
+  constructIsize,
+  rustIntegerOperations<Isize>(
+    (value) => constructIsize(BigInt(value)),
+    constructIsize,
+    64,
+    true,
+  ),
+);
+
 "#
             }
 

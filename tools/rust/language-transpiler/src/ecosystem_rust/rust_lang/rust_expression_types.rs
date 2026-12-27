@@ -153,6 +153,28 @@ impl<'a> RustExpressionTypes<'a> {
         })
     }
 
+    fn infer_closure(&self, expression: &Expr, input: Option<Type>) -> Option<Type> {
+        let Expr::Closure(closure) = expression else {
+            return None;
+        };
+
+        if let syn::ReturnType::Type(_, output) = &closure.output {
+            return Some(output.as_ref().clone());
+        }
+
+        let mut scope = Self {
+            items: self.items,
+            owner: self.owner.clone(),
+            bindings: self.bindings.clone(),
+        };
+
+        for (index, pattern) in closure.inputs.iter().enumerate() {
+            scope.bind(pattern, if index == 0 { input.clone() } else { None });
+        }
+
+        scope.infer(&closure.body)
+    }
+
     pub(crate) fn infer(&self, expression: &Expr) -> Option<Type> {
         match expression {
             Expr::Path(path) => {
@@ -210,6 +232,9 @@ impl<'a> RustExpressionTypes<'a> {
             Expr::Group(group) => self.infer(&group.expr),
 
             Expr::Lit(literal) => match &literal.lit {
+                syn::Lit::Float(value) if !value.suffix().is_empty() => {
+                    syn::parse_str::<syn::Type>(value.suffix()).ok()
+                }
                 syn::Lit::Int(value) if !value.suffix().is_empty() => {
                     syn::parse_str(value.suffix()).ok()
                 }
@@ -217,6 +242,8 @@ impl<'a> RustExpressionTypes<'a> {
                 syn::Lit::Bool(_) => Some(parse_quote!(bool)),
 
                 syn::Lit::Str(_) => Some(parse_quote!(str)),
+
+                syn::Lit::Char(_) => Some(parse_quote!(char)),
 
                 _ => None,
             },
@@ -233,6 +260,33 @@ impl<'a> RustExpressionTypes<'a> {
                 syn::parse_str(&name).ok()
             }
 
+            Expr::Block(block) => {
+                let mut scope = Self {
+                    items: self.items,
+                    owner: self.owner.clone(),
+                    bindings: self.bindings.clone(),
+                };
+
+                for statement in &block.block.stmts {
+                    match statement {
+                        syn::Stmt::Local(local) => {
+                            let inferred =
+                                local.init.as_ref().and_then(|init| scope.infer(&init.expr));
+
+                            scope.bind(&local.pat, inferred);
+                        }
+
+                        syn::Stmt::Expr(expression, None) => {
+                            return scope.infer(expression);
+                        }
+
+                        _ => {}
+                    }
+                }
+
+                Some(parse_quote!(()))
+            }
+
             Expr::Call(call) => {
                 let Expr::Path(path) = call.func.as_ref() else {
                     return None;
@@ -241,6 +295,13 @@ impl<'a> RustExpressionTypes<'a> {
                 let mut segments = path.path.segments.iter().rev();
 
                 let method = segments.next()?.ident.to_string();
+
+                if method == "Some" {
+                    let value = self.infer(call.args.first()?)?;
+
+                    return Some(parse_quote!(Option<#value>));
+                }
+
                 let owner = segments.next()?.ident.to_string();
 
                 if owner == "env" && method == "args" {
@@ -259,7 +320,10 @@ impl<'a> RustExpressionTypes<'a> {
                     return syn::parse_str(&owner).ok();
                 }
 
-                if method == "from" && RustInteger::parse(&owner).is_some() {
+                if method == "from"
+                    && (RustInteger::parse(&owner).is_some()
+                        || matches!(owner.as_str(), "usize" | "isize"))
+                {
                     return syn::parse_str(&owner).ok();
                 }
 
@@ -276,14 +340,42 @@ impl<'a> RustExpressionTypes<'a> {
                 }
 
                 match (name.as_str(), method.as_str()) {
-                    ("Vec", "len") => Some(parse_quote!(usize)),
+                    (
+                        "Vec" | "String" | "str" | "BTreeMap" | "HashMap" | "BTreeSet" | "HashSet",
+                        "len",
+                    )
+                    | ("RustIterator", "count") => Some(parse_quote!(usize)),
 
-                    ("RustIterator", "skip") => Some(receiver),
+                    (
+                        "Vec" | "String" | "str" | "BTreeMap" | "HashMap" | "BTreeSet" | "HashSet",
+                        "is_empty",
+                    )
+                    | ("RustIterator", "any" | "all") => Some(parse_quote!(bool)),
+
+                    ("Vec", "get" | "first" | "last" | "pop") | ("RustIterator", "next") => {
+                        let value = syn::Type::type_argument(&receiver, 0)?;
+
+                        Some(parse_quote!(Option<#value>))
+                    }
+
+                    ("Vec", "push" | "clear" | "truncate" | "reverse") => Some(parse_quote!(())),
+
+                    ("RustIterator", "skip" | "take") => Some(receiver),
 
                     ("BTreeMap" | "HashMap", "get") => {
                         let value = syn::Type::type_argument(&receiver, 1)?;
 
                         Some(parse_quote!(Option<#value>))
+                    }
+
+                    ("BTreeMap" | "HashMap", "insert") => {
+                        let value = syn::Type::type_argument(&receiver, 1)?;
+
+                        Some(parse_quote!(Option<#value>))
+                    }
+
+                    ("BTreeMap" | "HashMap" | "BTreeSet" | "HashSet", "clear") => {
+                        Some(parse_quote!(()))
                     }
 
                     ("Option", "copied") => Some(receiver),
@@ -293,6 +385,8 @@ impl<'a> RustExpressionTypes<'a> {
                     ("String" | "str", "clone" | "to_owned" | "to_string") => {
                         Some(parse_quote!(String))
                     }
+
+                    ("String" | "str", "as_str") => Some(parse_quote!(&str)),
 
                     ("String" | "str", "split_once") => Some(parse_quote!(Option<(&str, &str)>)),
 
@@ -306,14 +400,110 @@ impl<'a> RustExpressionTypes<'a> {
                         Some(parse_quote!(Result<#value, RustParseIntError>))
                     }
 
-                    ("Result", "and_then") => Some(receiver),
+                    ("Option", "map") => {
+                        let input = syn::Type::type_argument(&receiver, 0)?;
+                        let output = self.infer_closure(call.args.first()?, Some(input))?;
 
-                    (name, "checked_add" | "checked_sub") if RustInteger::parse(name).is_some() => {
+                        Some(parse_quote!(Option<#output>))
+                    }
+
+                    ("Option", "and_then") => {
+                        let input = syn::Type::type_argument(&receiver, 0)?;
+
+                        self.infer_closure(call.args.first()?, Some(input))
+                    }
+
+                    ("Result", "map" | "map_err") => {
+                        let value = syn::Type::type_argument(&receiver, 0)?;
+                        let error = syn::Type::type_argument(&receiver, 1)?;
+
+                        if method == "map" {
+                            let output = self.infer_closure(call.args.first()?, Some(value))?;
+
+                            Some(parse_quote!(Result<#output, #error>))
+                        } else {
+                            let output = self.infer_closure(call.args.first()?, Some(error))?;
+
+                            Some(parse_quote!(Result<#value, #output>))
+                        }
+                    }
+
+                    ("Result", "and_then" | "or_else") => {
+                        let argument = usize::from(method == "or_else");
+                        let input = syn::Type::type_argument(&receiver, argument)?;
+
+                        let expression = call.args.first()?;
+
+                        if let Some(output) = self.infer_closure(expression, Some(input.clone())) {
+                            return Some(output);
+                        }
+
+                        let Expr::Closure(closure) = expression else {
+                            return None;
+                        };
+
+                        let Expr::Call(constructor) = closure.body.as_ref() else {
+                            return None;
+                        };
+
+                        let Expr::Path(path) = constructor.func.as_ref() else {
+                            return None;
+                        };
+
+                        let variant = path.path.segments.last()?.ident.to_string();
+
+                        let mut scope = Self {
+                            items: self.items,
+                            owner: self.owner.clone(),
+                            bindings: self.bindings.clone(),
+                        };
+
+                        if let Some(pattern) = closure.inputs.first() {
+                            scope.bind(pattern, Some(input));
+                        }
+
+                        let output = scope.infer(constructor.args.first()?)?;
+
+                        match (method.as_str(), variant.as_str()) {
+                            ("and_then", "Ok") => {
+                                let error = syn::Type::type_argument(&receiver, 1)?;
+
+                                Some(parse_quote!(Result<#output, #error>))
+                            }
+
+                            ("or_else", "Err") => {
+                                let value = syn::Type::type_argument(&receiver, 0)?;
+
+                                Some(parse_quote!(Result<#value, #output>))
+                            }
+
+                            _ => None,
+                        }
+                    }
+
+                    ("String" | "str", "contains" | "starts_with" | "ends_with")
+                    | ("BTreeMap" | "HashMap", "contains_key")
+                    | ("BTreeSet" | "HashSet", "contains" | "remove") => Some(parse_quote!(bool)),
+
+                    ("BTreeMap" | "HashMap", "remove") => {
+                        let value = syn::Type::type_argument(&receiver, 1)?;
+
+                        Some(parse_quote!(Option<#value>))
+                    }
+
+                    (
+                        name,
+                        "checked_add" | "checked_sub" | "checked_mul" | "checked_div"
+                        | "checked_rem",
+                    ) if RustInteger::parse(name).is_some()
+                        || matches!(name, "usize" | "isize") =>
+                    {
                         Some(parse_quote!(Option<#receiver>))
                     }
 
                     (name, "unsigned_abs")
-                        if RustInteger::parse(name).is_some_and(RustInteger::is_signed) =>
+                        if RustInteger::parse(name).is_some_and(RustInteger::is_signed)
+                            || name == "isize" =>
                     {
                         syn::parse_str(&format!("u{}", &name[1..])).ok()
                     }
@@ -345,13 +535,31 @@ impl<'a> RustExpressionTypes<'a> {
                         Some(parse_quote!(Result<#value, #error>))
                     }
 
-                    ("Option" | "Result", "unwrap" | "unwrap_or") => {
+                    ("Option", "filter" | "or" | "or_else") => Some(receiver),
+
+                    ("Option", "is_some" | "is_none") | ("Result", "is_ok" | "is_err") => {
+                        Some(parse_quote!(bool))
+                    }
+
+                    ("Option", "ok_or_else") => {
+                        let value = syn::Type::type_argument(&receiver, 0)?;
+
+                        let error = self.infer_closure(call.args.first()?, None)?;
+
+                        Some(parse_quote!(Result<#value, #error>))
+                    }
+
+                    ("Option" | "Result", "unwrap" | "unwrap_or" | "unwrap_or_else") => {
                         syn::Type::type_argument(&receiver, 0)
                     }
 
                     _ => None,
                 }
             }
+
+            Expr::Unary(value) => self.infer(&value.expr),
+
+            Expr::Cast(cast) => Some(cast.ty.as_ref().clone()),
 
             Expr::Try(tried) => {
                 let ty = self.infer(&tried.expr)?;
@@ -360,11 +568,36 @@ impl<'a> RustExpressionTypes<'a> {
             }
 
             Expr::Binary(binary) => match binary.op {
+                syn::BinOp::Eq(_)
+                | syn::BinOp::Ne(_)
+                | syn::BinOp::Lt(_)
+                | syn::BinOp::Le(_)
+                | syn::BinOp::Gt(_)
+                | syn::BinOp::Ge(_)
+                | syn::BinOp::And(_)
+                | syn::BinOp::Or(_) => Some(parse_quote!(bool)),
+
+                syn::BinOp::AddAssign(_)
+                | syn::BinOp::SubAssign(_)
+                | syn::BinOp::MulAssign(_)
+                | syn::BinOp::DivAssign(_)
+                | syn::BinOp::RemAssign(_)
+                | syn::BinOp::BitAndAssign(_)
+                | syn::BinOp::BitOrAssign(_)
+                | syn::BinOp::BitXorAssign(_)
+                | syn::BinOp::ShlAssign(_)
+                | syn::BinOp::ShrAssign(_) => Some(parse_quote!(())),
+
+                syn::BinOp::Shl(_) | syn::BinOp::Shr(_) => self.infer(&binary.left),
+
                 syn::BinOp::Add(_)
                 | syn::BinOp::Sub(_)
                 | syn::BinOp::Mul(_)
                 | syn::BinOp::Div(_)
-                | syn::BinOp::Rem(_) => self
+                | syn::BinOp::Rem(_)
+                | syn::BinOp::BitAnd(_)
+                | syn::BinOp::BitOr(_)
+                | syn::BinOp::BitXor(_) => self
                     .infer(&binary.left)
                     .or_else(|| self.infer(&binary.right)),
 

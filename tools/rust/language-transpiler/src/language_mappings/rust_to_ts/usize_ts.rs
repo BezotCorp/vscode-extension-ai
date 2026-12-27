@@ -15,7 +15,7 @@ export type Usize = number & {
   readonly [__rust_usize]: "usize";
 };
 
-export function usize(value: number): Usize {
+function constructUsize(value: number): Usize {
   if (
     !Number.isInteger(value) ||
     value < 0 ||
@@ -24,7 +24,24 @@ export function usize(value: number): Usize {
     throw new RangeError("value is outside the Rust usize range");
   }
 
-  return value as Usize;
+  return (value === 0 ? 0 : value) as Usize;
+}
+
+
+export const usize = Object.assign(
+  constructUsize,
+  rustIntegerOperations<Usize>(
+    (value) => constructUsize(Number(value)),
+    constructUsize,
+    16,
+    false,
+  ),
+);
+
+export function rustUsizeFromLength(
+  value: number | bigint,
+): Usize {
+  return usize.fromInteger(value);
 }
 "#
             }
@@ -37,7 +54,7 @@ export type Usize = number & {
   readonly [__rust_usize]: "usize";
 };
 
-export function usize(value: number): Usize {
+function constructUsize(value: number): Usize {
   if (
     !Number.isInteger(value) ||
     value < 0 ||
@@ -46,7 +63,24 @@ export function usize(value: number): Usize {
     throw new RangeError("value is outside the Rust usize range");
   }
 
-  return value as Usize;
+  return (value === 0 ? 0 : value) as Usize;
+}
+
+
+export const usize = Object.assign(
+  constructUsize,
+  rustIntegerOperations<Usize>(
+    (value) => constructUsize(Number(value)),
+    constructUsize,
+    32,
+    false,
+  ),
+);
+
+export function rustUsizeFromLength(
+  value: number | bigint,
+): Usize {
+  return usize.fromInteger(value);
 }
 "#
             }
@@ -59,7 +93,11 @@ export type Usize = bigint & {
   readonly [__rust_usize]: "usize";
 };
 
-export function usize(value: bigint): Usize {
+function constructUsize(value: bigint): Usize {
+  if (typeof value !== "bigint") {
+    throw new TypeError("Expected bigint for Rust usize");
+  }
+
   if (
     value < 0n ||
     value > 18446744073709551615n
@@ -68,6 +106,23 @@ export function usize(value: bigint): Usize {
   }
 
   return value as Usize;
+}
+
+
+export const usize = Object.assign(
+  constructUsize,
+  rustIntegerOperations<Usize>(
+    (value) => constructUsize(BigInt(value)),
+    constructUsize,
+    64,
+    false,
+  ),
+);
+
+export function rustUsizeFromLength(
+  value: number | bigint,
+): Usize {
+  return usize.fromInteger(value);
 }
 "#
             }
@@ -79,4 +134,15 @@ export function usize(value: bigint): Usize {
 
         Ok(definition.to_owned())
     }
+
+    pub(crate) const RUNTIME: &'static str = r#"export function rustLen(
+  value: string | { readonly length: number } | { readonly size: number },
+): Usize {
+  if (typeof value === "string") {
+    return usize.fromInteger(new TextEncoder().encode(value).length);
+  }
+
+  return usize.fromInteger("size" in value ? value.size : value.length);
+}
+"#;
 }

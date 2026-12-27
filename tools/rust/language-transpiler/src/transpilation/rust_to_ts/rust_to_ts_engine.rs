@@ -235,7 +235,10 @@ impl RustToTsEngine {
         }
 
         if uses_rust_runtime {
-            projections.push(Projection::new(RustRuntimeTs::PATH, RustRuntimeTs::CONTENT));
+            projections.push(Projection::new(
+                RustRuntimeTs::PATH,
+                RustRuntimeTs::content(),
+            ));
         }
 
         if uses_node_runtime {
@@ -306,10 +309,24 @@ impl RustToTsEngine {
                     "export {{ type {name}, {constructor} }} from {dependency:?};\n\n"
                 ));
 
+                if *strict_type == RustTypeTranspiledIntoTs::Usize {
+                    content.push_str(&format!(
+                        "export {{ rustUsizeFromLength }} from {dependency:?};\n\n"
+                    ));
+                }
+
                 continue;
             }
 
             let definition = strict_type.definition(self.rust_target.pointer_width())?;
+
+            if (crate::ecosystem_rust::RustInteger::parse(&constructor).is_some()
+                || matches!(constructor.as_str(), "usize" | "isize"))
+                && !content.contains("function rustIntegerOperations<")
+            {
+                content.push_str(crate::language_mappings::RustIntegerTs::OPERATIONS.trim());
+                content.push_str("\n\n");
+            }
 
             content.push_str(definition.trim());
 

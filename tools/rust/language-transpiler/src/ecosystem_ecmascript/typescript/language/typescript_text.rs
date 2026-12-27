@@ -130,7 +130,7 @@ impl TypeScriptText for str {
     }
 
     fn typescript_string_literal(&self) -> String {
-        format!("{self:?}")
+        serde_json::to_string(self).expect("string serialization cannot fail")
     }
 
     fn replace_identifier(&self, from: &str, to: &str) -> String {

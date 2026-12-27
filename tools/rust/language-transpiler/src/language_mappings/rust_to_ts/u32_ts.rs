@@ -10,12 +10,22 @@ export type U32 = number & {
   readonly [__rust_u32]: "u32";
 };
 
-export function u32(value: number): U32 {
+function constructU32(value: number): U32 {
   if (!Number.isInteger(value) || value < 0 || value > 4294967295) {
     throw new RangeError("value is outside the Rust u32 range");
   }
 
-  return value as U32;
+  return (value === 0 ? 0 : value) as U32;
 }
+export const u32 = Object.assign(
+  constructU32,
+  rustIntegerOperations<U32>(
+    (value) => constructU32(Number(value)),
+    constructU32,
+    32,
+    false,
+  ),
+);
+
 "#;
 }

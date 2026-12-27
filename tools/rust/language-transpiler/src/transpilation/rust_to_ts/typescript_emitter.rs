@@ -360,7 +360,7 @@ impl TypeScriptEmitter {
                     )
                 })?;
 
-            lines.push(TypeScriptImport::new(&module, dependency).render_type());
+            lines.push(TypeScriptImport::new(module, dependency).render_type());
         }
 
         Ok(lines.join("\n"))
