@@ -1,6 +1,6 @@
 use crate::ecosystem_ecmascript::JsEnvironment;
 
-/* Rust executables can currently only be generated for Node. */
+/* Executable generation currently supports Node. */
 pub(crate) struct ExecutableGeneration;
 
 impl ExecutableGeneration {

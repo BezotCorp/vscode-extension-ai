@@ -1,14 +1,16 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use syn::Item;
 
 use crate::{
-    ecosystem_ecmascript::JsEnvironment, generated_directory::GeneratedDirectory,
-    language_mappings::RustTypeTranspiledIntoTs, linked_dependencies::LinkedDependencies,
+    ecosystem_ecmascript::{JsEnvironment, TypeChecker, TypeScriptValidator},
+    generated_directory::GeneratedDirectory,
+    language_mappings::RustTypeTranspiledIntoTs,
+    transpilation::LinkedDependencies,
 };
 
 pub(crate) struct TranspiledPackage {
@@ -19,6 +21,13 @@ pub(crate) struct TranspiledPackage {
 }
 
 impl TranspiledPackage {
+    pub(crate) fn allows_generated_path(path: &Path) -> bool {
+        path == Path::new("package.json")
+            || path == Path::new("tsconfig.json")
+            || (path.starts_with("src")
+                && path.extension().is_some_and(|extension| extension == "ts"))
+    }
+
     pub(crate) fn new(
         directory: GeneratedDirectory,
         semantic_items: BTreeMap<PathBuf, Vec<Item>>,
@@ -37,7 +46,15 @@ impl TranspiledPackage {
         &self,
         environment: Option<JsEnvironment>,
     ) -> Result<(), Box<dyn Error>> {
-        self.directory.generate(environment)
+        self.directory.generate(|directory, linked| {
+            let validator = TypeScriptValidator::new(directory);
+
+            if linked {
+                validator.validate_project()
+            } else {
+                TypeChecker::for_environment(environment).check(&validator)
+            }
+        })
     }
 
     pub(crate) fn check(&self) -> Result<(), Box<dyn Error>> {

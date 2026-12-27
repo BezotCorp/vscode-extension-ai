@@ -3,10 +3,12 @@ mod javascript;
 mod typescript;
 
 pub(crate) use common_ecmascript::{
-    JsEnvironment, JsEnvironmentDetector, PackageJson, PackageManifest,
+    BinaryData, JsEnvironment, JsEnvironmentDetector, PackageJson, PackageManifest, Timeout,
 };
 pub(crate) use typescript::{
-    CompilerTypes, IndexFile, TypeChecker, TypeDeclarationsPackage, TypeScriptConfig,
-    TypeScriptFile, TypeScriptGenerics, TypeScriptPackageJson, TypeScriptText, TypeScriptType,
-    TypeScriptValidator,
+    CompilerTypes, ExecutableGeneration, IndexFile, NodeWebSocketDeclarations, NodeWebSocketTypes,
+    PackageLinking, SocketAddress, SocketReader, TcpListener, TcpTypes, TypeChecker,
+    TypeDeclarationsPackage, TypeScriptConfig, TypeScriptFile, TypeScriptGenerics,
+    TypeScriptIdentifiers, TypeScriptImport, TypeScriptPackageJson, TypeScriptText, TypeScriptType,
+    TypeScriptValidator, WebSocketHandshake, WebSocketTransport,
 };

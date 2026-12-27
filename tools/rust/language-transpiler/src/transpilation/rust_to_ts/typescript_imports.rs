@@ -1,15 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    ecosystem_ecmascript::TypeScriptText,
+    ecosystem_ecmascript::{TypeScriptImport, TypeScriptText, TypeScriptType},
     language_mappings::{
-        MappedType, RustResultTs, RustRuntimeTs, RustTypeTranspiledIntoTs, TypeScriptNodeRuntime,
+        RustResultTs, RustRuntimeTs, RustTypeTranspiledIntoTs, TypeScriptNodeRuntime,
     },
 };
 
 pub(crate) struct TypeScriptImports<'a> {
     owner: &'a str,
-    types: &'a [MappedType],
+    types: &'a [TypeScriptType<RustTypeTranspiledIntoTs>],
     uses_rust_runtime: bool,
     body: &'a str,
     modules: &'a BTreeMap<String, String>,
@@ -18,7 +18,7 @@ pub(crate) struct TypeScriptImports<'a> {
 impl<'a> TypeScriptImports<'a> {
     pub(crate) fn new(
         owner: &'a str,
-        types: &'a [MappedType],
+        types: &'a [TypeScriptType<RustTypeTranspiledIntoTs>],
         uses_rust_runtime: bool,
         body: &'a str,
         modules: &'a BTreeMap<String, String>,
@@ -51,10 +51,13 @@ impl<'a> TypeScriptImports<'a> {
             .collect::<BTreeSet<_>>();
 
         if !declarations.is_empty() {
-            lines.insert(format!(
-                "import type {{ {} }} from \"./rust_types\";",
-                declarations.into_iter().collect::<Vec<_>>().join(", "),
-            ));
+            lines.insert(
+                TypeScriptImport::new(
+                    "./rust_types",
+                    &declarations.into_iter().collect::<Vec<_>>().join(", "),
+                )
+                .render_type(),
+            );
         }
 
         let mut numeric_imports = BTreeSet::new();
@@ -74,10 +77,13 @@ impl<'a> TypeScriptImports<'a> {
         }
 
         if !numeric_imports.is_empty() {
-            lines.insert(format!(
-                "import {{ {} }} from \"./rust_types\";",
-                numeric_imports.into_iter().collect::<Vec<_>>().join(", "),
-            ));
+            lines.insert(
+                TypeScriptImport::new(
+                    "./rust_types",
+                    &numeric_imports.into_iter().collect::<Vec<_>>().join(", "),
+                )
+                .render(),
+            );
         }
 
         for generated in self.types {
@@ -94,11 +100,13 @@ impl<'a> TypeScriptImports<'a> {
                     continue;
                 }
 
-                lines.insert(format!(
-                    "import type {{ {} }} from {:?};",
-                    external.iter().cloned().collect::<Vec<_>>().join(", "),
-                    module,
-                ));
+                lines.insert(
+                    TypeScriptImport::new(
+                        module,
+                        &external.iter().cloned().collect::<Vec<_>>().join(", "),
+                    )
+                    .render_type(),
+                );
             }
 
             for named in generated.named_types() {
@@ -107,10 +115,7 @@ impl<'a> TypeScriptImports<'a> {
                 }
 
                 if named == RustResultTs::NAME {
-                    lines.insert(format!(
-                        "import type {{ {named} }} from {:?};",
-                        RustRuntimeTs::MODULE,
-                    ));
+                    lines.insert(TypeScriptImport::new(RustRuntimeTs::MODULE, named).render_type());
 
                     continue;
                 }
@@ -130,19 +135,21 @@ impl<'a> TypeScriptImports<'a> {
                     .cloned()
                     .unwrap_or_else(|| format!("./{}", named.snake_case()));
 
-                lines.insert(format!("import {{ {named} }} from {module:?};"));
+                lines.insert(TypeScriptImport::new(&module, named).render());
             }
         }
 
         if !node_runtime_imports.is_empty() {
-            lines.insert(format!(
-                "import {{ {} }} from {:?};",
-                node_runtime_imports
-                    .into_iter()
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                TypeScriptNodeRuntime::MODULE,
-            ));
+            lines.insert(
+                TypeScriptImport::new(
+                    TypeScriptNodeRuntime::MODULE,
+                    &node_runtime_imports
+                        .into_iter()
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                )
+                .render(),
+            );
         }
 
         if self.uses_rust_runtime {
@@ -156,11 +163,13 @@ impl<'a> TypeScriptImports<'a> {
                 .collect::<BTreeSet<_>>();
 
             if !imports.is_empty() {
-                lines.insert(format!(
-                    "import {{ {} }} from {:?};",
-                    imports.into_iter().collect::<Vec<_>>().join(", "),
-                    RustRuntimeTs::MODULE,
-                ));
+                lines.insert(
+                    TypeScriptImport::new(
+                        RustRuntimeTs::MODULE,
+                        &imports.into_iter().collect::<Vec<_>>().join(", "),
+                    )
+                    .render(),
+                );
             }
         }
 

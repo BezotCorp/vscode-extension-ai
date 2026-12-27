@@ -2,22 +2,21 @@ use std::collections::BTreeSet;
 
 use syn::{ImplItem, Item, Type};
 
-use crate::{ecosystem_rust::DerivedDefault, language_mappings::RustName};
+use crate::ecosystem_rust::{DerivedDefault, RustIdentifier};
 
-pub(crate) trait SemanticItems {
-    fn typescript_field_name(&self, owner: &str, source: &str) -> String;
+pub(crate) struct RustTypeMembers {
+    fields: BTreeSet<String>,
+    methods: Vec<String>,
+    derives_default: bool,
 }
 
-impl SemanticItems for [Item] {
-    fn typescript_field_name(&self, owner: &str, source: &str) -> String {
-        let name = str::source_name(source);
-
-        let mut methods = BTreeSet::new();
+impl RustTypeMembers {
+    pub(crate) fn from_items(items: &[Item], owner: &str) -> Self {
         let mut fields = BTreeSet::new();
+        let mut methods = Vec::new();
+        let mut derives_default = false;
 
-        methods.insert("constructor".to_owned());
-
-        for item in self {
+        for item in items {
             match item {
                 Item::Impl(implementation) if implementation.trait_.is_none() => {
                     let Type::Path(path) = implementation.self_ty.as_ref() else {
@@ -35,7 +34,7 @@ impl SemanticItems for [Item] {
 
                     for item in &implementation.items {
                         if let ImplItem::Fn(method) = item {
-                            methods.insert(str::method_name(&method.sig.ident.to_string()));
+                            methods.push(method.sig.ident.to_string());
                         }
                     }
                 }
@@ -48,7 +47,7 @@ impl SemanticItems for [Item] {
                     }
 
                     if structure.derives_default().unwrap_or(false) {
-                        methods.insert("default".to_owned());
+                        derives_default = true;
                     }
                 }
 
@@ -56,20 +55,22 @@ impl SemanticItems for [Item] {
             }
         }
 
-        if !methods.contains(name) {
-            return name.to_owned();
+        Self {
+            fields,
+            methods,
+            derives_default,
         }
+    }
 
-        let base = format!("__rust_field_{name}");
-        let mut candidate = base.clone();
-        let mut index = 0usize;
+    pub(crate) fn fields(&self) -> &BTreeSet<String> {
+        &self.fields
+    }
 
-        while fields.contains(&candidate) || methods.contains(&candidate) {
-            index += 1;
+    pub(crate) fn methods(&self) -> &[String] {
+        &self.methods
+    }
 
-            candidate = format!("{base}_{index}");
-        }
-
-        candidate
+    pub(crate) fn derives_default(&self) -> bool {
+        self.derives_default
     }
 }

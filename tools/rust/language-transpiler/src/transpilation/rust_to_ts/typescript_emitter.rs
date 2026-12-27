@@ -8,10 +8,12 @@ use syn::{Fields, Visibility};
 
 use crate::{
     ecosystem_ecmascript::{
-        JsEnvironment, TypeScriptFile, TypeScriptGenerics, TypeScriptText, TypeScriptType,
+        JsEnvironment, TypeScriptFile, TypeScriptGenerics, TypeScriptImport, TypeScriptText,
+        TypeScriptType,
     },
     ecosystem_rust::{GenericParameters, RustDeclaration, RustSourceContext, SerdeAttributes},
-    language_mappings::{MappedFile, MappedType, RustTypeTranspiledIntoTs, TypeTranspiler},
+    language_mappings::RustTypeTranspiledIntoTs,
+    transpilation::TypeTranspiler,
 };
 
 pub(crate) struct TypeScriptEmitter {
@@ -30,7 +32,10 @@ impl TypeScriptEmitter {
         }
     }
 
-    pub(crate) fn emit(&self, declaration: &RustDeclaration) -> Result<MappedFile, Box<dyn Error>> {
+    pub(crate) fn emit(
+        &self,
+        declaration: &RustDeclaration,
+    ) -> Result<TypeScriptFile<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let name = declaration.name();
 
         let generic_parameters = declaration.generics().parameter_names()?;
@@ -83,9 +88,9 @@ impl TypeScriptEmitter {
     fn emit_struct(
         &self,
         item: &syn::ItemStruct,
-        generic_parameters: &BTreeSet<String>,
+        generic_parameters: &[String],
         context: &RustSourceContext,
-    ) -> Result<MappedType, Box<dyn Error>> {
+    ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let attributes = SerdeAttributes::parse(&item.attrs)?;
 
         if attributes.untagged() || attributes.tag().is_some() || attributes.content().is_some() {
@@ -132,9 +137,9 @@ impl TypeScriptEmitter {
     fn emit_enum(
         &self,
         item: &syn::ItemEnum,
-        generic_parameters: &BTreeSet<String>,
+        generic_parameters: &[String],
         context: &RustSourceContext,
-    ) -> Result<MappedType, Box<dyn Error>> {
+    ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let attributes = SerdeAttributes::parse(&item.attrs)?;
 
         if attributes.content().is_some() && attributes.tag().is_none() {
@@ -237,9 +242,9 @@ impl TypeScriptEmitter {
         &self,
         fields: &Fields,
         rename_all: Option<&str>,
-        generic_parameters: &BTreeSet<String>,
+        generic_parameters: &[String],
         context: &RustSourceContext,
-    ) -> Result<MappedType, Box<dyn Error>> {
+    ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         match fields {
             Fields::Unit => Ok(TypeScriptType::raw("null")),
 
@@ -274,10 +279,10 @@ impl TypeScriptEmitter {
         &self,
         fields: impl Iterator<Item = &'a syn::Field>,
         rename_all: Option<&str>,
-        generic_parameters: &BTreeSet<String>,
+        generic_parameters: &[String],
         context: &RustSourceContext,
         public_only: bool,
-    ) -> Result<MappedType, Box<dyn Error>> {
+    ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let mut generated_fields = Vec::new();
 
         for field in fields {
@@ -322,11 +327,13 @@ impl TypeScriptEmitter {
         let mut lines = Vec::new();
 
         for (module, imports) in external_imports {
-            lines.push(format!(
-                "import type {{ {} }} from {:?};",
-                imports.iter().cloned().collect::<Vec<_>>().join(", "),
-                module,
-            ));
+            lines.push(
+                TypeScriptImport::new(
+                    module,
+                    &(imports.iter().cloned().collect::<Vec<_>>().join(", ")),
+                )
+                .render_type(),
+            );
         }
 
         if !declarations.is_empty() {
@@ -336,7 +343,7 @@ impl TypeScriptEmitter {
                 .collect::<Vec<_>>()
                 .join(", ");
 
-            lines.push(format!("import type {{ {names} }} from \"./rust_types\";"));
+            lines.push(TypeScriptImport::new("./rust_types", &names).render_type());
         }
 
         for dependency in named_types {
@@ -353,7 +360,7 @@ impl TypeScriptEmitter {
                     )
                 })?;
 
-            lines.push(format!("import type {{ {dependency} }} from {module:?};"));
+            lines.push(TypeScriptImport::new(&module, dependency).render_type());
         }
 
         Ok(lines.join("\n"))

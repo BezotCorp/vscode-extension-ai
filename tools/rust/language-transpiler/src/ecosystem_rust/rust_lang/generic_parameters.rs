@@ -1,21 +1,21 @@
-use std::{collections::BTreeSet, error::Error};
+use std::error::Error;
 
 use syn::{GenericParam, Generics};
 
 pub(crate) trait GenericParameters {
-    fn parameter_names(&self) -> Result<BTreeSet<String>, Box<dyn Error>>;
+    fn parameter_names(&self) -> Result<Vec<String>, Box<dyn Error>>;
 }
 
 impl GenericParameters for Generics {
-    fn parameter_names(&self) -> Result<BTreeSet<String>, Box<dyn Error>> {
-        let mut result = BTreeSet::new();
+    fn parameter_names(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut result = Vec::new();
 
         for parameter in &self.params {
             match parameter {
                 GenericParam::Lifetime(_) => {}
 
                 GenericParam::Type(parameter) => {
-                    result.insert(parameter.ident.to_string());
+                    result.push(parameter.ident.to_string());
                 }
 
                 GenericParam::Const(parameter) => {

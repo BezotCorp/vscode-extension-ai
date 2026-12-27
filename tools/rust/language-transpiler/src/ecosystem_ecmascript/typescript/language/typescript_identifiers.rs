@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{ecosystem_ecmascript::TypeScriptText, language_mappings::RustName};
+use crate::ecosystem_ecmascript::TypeScriptText;
 
 #[derive(Default)]
 pub(crate) struct TypeScriptIdentifiers {
@@ -22,20 +22,20 @@ impl TypeScriptIdentifiers {
         self.bindings.get(name).map(String::as_str)
     }
 
-    pub(crate) fn declare(&mut self, source: &str) -> String {
-        let name = str::source_name(source);
+    pub(crate) fn declare(&mut self, source: &str, name: &str, reserved_prefix: &str) -> String {
+        let fallback = format!("{reserved_prefix}binding");
 
         let generated = if name.is_typescript_identifier()
             && !name.is_reserved_typescript_identifier()
-            && !name.starts_with("__rust_")
+            && !name.starts_with(reserved_prefix)
             && !self.used.contains(name)
         {
             name.to_owned()
         } else {
-            let base = if name.is_typescript_identifier() && !name.starts_with("__rust_") {
+            let base = if name.is_typescript_identifier() && !name.starts_with(reserved_prefix) {
                 name
             } else {
-                "__rust_binding"
+                fallback.as_str()
             };
 
             loop {

@@ -75,6 +75,25 @@ impl<D: Ord> TypeScriptType<D> {
         result
     }
 
+    pub(crate) fn external_named(
+        module: impl Into<String>,
+        name: impl Into<String>,
+        arguments: Vec<Self>,
+    ) -> Self {
+        let name = name.into();
+        let mut result = Self::named(name.clone(), arguments);
+
+        result.remove_named_type(&name);
+
+        result
+            .external_imports
+            .entry(module.into())
+            .or_default()
+            .insert(name);
+
+        result
+    }
+
     pub(crate) fn array(value: Self) -> Self {
         let expression = format!("Array<{}>", value.expression);
 

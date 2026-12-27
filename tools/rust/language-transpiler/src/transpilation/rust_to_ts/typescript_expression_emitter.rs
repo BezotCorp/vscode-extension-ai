@@ -1,14 +1,14 @@
+use crate::ecosystem_ecmascript::TypeScriptIdentifiers;
+
 use std::{collections::BTreeSet, error::Error};
 
 use quote::ToTokens;
 use syn::{BinOp, Expr, ExprLit, Lit, Member, Pat, Stmt, UnOp, parse::Parser};
 
 use crate::{
-    ecosystem_rust::{RustExpressionTypes, RustInteger, SynTypeReading},
-    language_mappings::{
-        LiteralExpression, RustName, RustTypeTranspiledIntoTs, SemanticItems,
-        TypeScriptIdentifiers, TypeScriptIntegerBounds,
-    },
+    ecosystem_rust::{RustExpressionTypes, RustIdentifier, RustInteger, SynTypeReading},
+    language_mappings::{RustName, RustTypeTranspiledIntoTs, TypeScriptIntegerBounds},
+    transpilation::{LiteralExpression, SemanticItems},
 };
 
 pub(crate) struct TypeScriptExpressionEmitter<'a> {
@@ -27,7 +27,8 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             if let syn::FnArg::Typed(argument) = input
                 && let Pat::Ident(identifier) = argument.pat.as_ref()
             {
-                identifiers.declare(&identifier.ident.to_string());
+                let source = identifier.ident.to_string();
+                identifiers.declare(&source, str::source_name(&source), "__rust_");
             }
         }
 
@@ -928,7 +929,12 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                                 Pat::Tuple(tuple) if tuple.elems.is_empty()
                             )
                         {
-                            Ok(self.identifiers.declare(&format!("__rust_unused_{index}")))
+                            let source = format!("__rust_unused_{index}");
+                            Ok(self.identifiers.declare(
+                                &source,
+                                str::source_name(&source),
+                                "__rust_",
+                            ))
                         } else {
                             self.expression_types.bind(pattern, None);
 
@@ -1683,7 +1689,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     return Err("binding with a subpattern requires dedicated transpilation".into());
                 }
 
-                Ok(self.identifiers.declare(&value.ident.to_string()))
+                let source = value.ident.to_string();
+                Ok(self
+                    .identifiers
+                    .declare(&source, str::source_name(&source), "__rust_"))
             }
 
             Pat::Wild(_) => {

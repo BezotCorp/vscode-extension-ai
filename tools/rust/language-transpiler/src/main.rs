@@ -1,20 +1,17 @@
 mod command;
-mod config;
-mod crate_configuration;
 mod ecosystem_ecmascript;
 mod ecosystem_rust;
 mod generated_directory;
 mod generated_path;
 mod language_mappings;
-mod linked_dependencies;
 mod projection;
-mod transpiled_package;
+mod transpilation;
 mod transpiler;
 
 use std::error::Error;
 
 use command::Command;
-use config::Config;
+use transpilation::{Config, RustToTsEngine};
 use transpiler::Transpiler;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -22,7 +19,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let config = Config::load(command.config_path())?;
 
-    let transpiler = Transpiler::new(config)?;
+    let engine = Box::new(RustToTsEngine::new(config)?);
+    let transpiler = Transpiler::new(vec![engine]);
 
     command.run(&transpiler)
 }

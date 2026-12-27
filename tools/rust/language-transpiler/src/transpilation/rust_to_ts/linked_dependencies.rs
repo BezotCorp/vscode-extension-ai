@@ -8,7 +8,7 @@ use syn::Item;
 
 use crate::{
     generated_directory::GeneratedDirectory, language_mappings::RustTypeTranspiledIntoTs,
-    projection::Projection, transpiled_package::TranspiledPackage,
+    projection::Projection, transpilation::TranspiledPackage,
 };
 
 /* What the package being transpiled gets from the packages it depends on. */
@@ -97,7 +97,12 @@ impl LinkedDependencies {
         strict_types: BTreeSet<RustTypeTranspiledIntoTs>,
     ) -> TranspiledPackage {
         TranspiledPackage::new(
-            GeneratedDirectory::new(root, projections, self.directories),
+            GeneratedDirectory::new(
+                root,
+                projections,
+                self.directories,
+                TranspiledPackage::allows_generated_path,
+            ),
             self.semantic_items,
             public_types,
             strict_types,

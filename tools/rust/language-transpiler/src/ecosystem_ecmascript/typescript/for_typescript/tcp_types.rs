@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use crate::{ecosystem_ecmascript::JsEnvironment, language_mappings::MappedType};
+use crate::ecosystem_ecmascript::{JsEnvironment, TypeScriptType};
 
 /* The TypeScript types that express a TCP listener and stream. */
 #[derive(Clone, Copy)]
@@ -23,21 +23,21 @@ impl TcpTypes {
         }
     }
 
-    pub(crate) fn listener(self) -> Result<MappedType, Box<dyn Error>> {
+    pub(crate) fn listener<D: Ord>(self) -> Result<TypeScriptType<D>, Box<dyn Error>> {
         match self {
-            Self::Node => Ok(MappedType::external(
-                "./node_runtime",
-                "NodeTcpListener",
+            Self::Node => Ok(TypeScriptType::external(
+                "node:net",
+                "Server as NodeTcpListener",
                 "NodeTcpListener",
             )),
 
-            Self::Bun => Ok(MappedType::external(
+            Self::Bun => Ok(TypeScriptType::external(
                 "node:net",
                 "Server as BunTcpListener",
                 "BunTcpListener",
             )),
 
-            Self::Deno => Ok(MappedType::raw("Deno.TcpListener")),
+            Self::Deno => Ok(TypeScriptType::raw("Deno.TcpListener")),
 
             Self::NoBrowserEquivalent => Err("TcpListener has no native browser equivalent".into()),
 
@@ -47,21 +47,21 @@ impl TcpTypes {
         }
     }
 
-    pub(crate) fn stream(self) -> Result<MappedType, Box<dyn Error>> {
+    pub(crate) fn stream<D: Ord>(self) -> Result<TypeScriptType<D>, Box<dyn Error>> {
         match self {
-            Self::Node => Ok(MappedType::external(
+            Self::Node => Ok(TypeScriptType::external(
                 "node:net",
                 "Socket as NodeTcpStream",
                 "NodeTcpStream",
             )),
 
-            Self::Bun => Ok(MappedType::external(
+            Self::Bun => Ok(TypeScriptType::external(
                 "node:net",
                 "Socket as BunTcpStream",
                 "BunTcpStream",
             )),
 
-            Self::Deno => Ok(MappedType::raw("Deno.TcpConn")),
+            Self::Deno => Ok(TypeScriptType::raw("Deno.TcpConn")),
 
             Self::NoBrowserEquivalent => Err("TcpStream has no native browser equivalent".into()),
 

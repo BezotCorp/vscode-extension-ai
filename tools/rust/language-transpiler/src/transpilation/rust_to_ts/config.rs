@@ -2,7 +2,7 @@ use std::{error::Error, fs, path::Path};
 
 use serde::Deserialize;
 
-use crate::crate_configuration::CrateConfiguration;
+use crate::transpilation::CrateConfiguration;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct Config {

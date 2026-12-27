@@ -7,11 +7,13 @@ use std::{
 use syn::{FnArg, ImplItem, Item, ItemImpl, Pat, ReturnType, Type, Visibility};
 
 use crate::{
-    ecosystem_ecmascript::{JsEnvironment, TypeScriptFile, TypeScriptText},
-    ecosystem_rust::{DerivedDefault, ImplOwner, RustProgram, RustSourceContext, SynTypeReading},
-    language_mappings::{
-        BehaviorEmission, ExecutableEntry, MappedType, RustName, RustResultTs,
-        RustTypeTranspiledIntoTs, SemanticItems, TypeScriptDefaultMethod,
+    ecosystem_ecmascript::{JsEnvironment, TypeScriptFile, TypeScriptText, TypeScriptType},
+    ecosystem_rust::{
+        DerivedDefault, ImplOwner, RustIdentifier, RustProgram, RustSourceContext, SynTypeReading,
+    },
+    language_mappings::{RustName, RustResultTs, RustTypeTranspiledIntoTs},
+    transpilation::{
+        BehaviorEmission, ExecutableEntry, SemanticItems, TypeScriptDefaultMethod,
         TypeScriptExpressionEmitter, TypeScriptImports, TypeTranspiler,
     },
 };
@@ -111,7 +113,7 @@ impl TypeScriptBehaviorEmitter {
                 continue;
             }
 
-            let mut types = Vec::<MappedType>::new();
+            let mut types = Vec::<TypeScriptType<RustTypeTranspiledIntoTs>>::new();
 
             let mut fields = Vec::new();
 
@@ -122,8 +124,8 @@ impl TypeScriptBehaviorEmitter {
                     );
                 };
 
-                let generated = TypeTranspiler::new(&BTreeSet::new(), &context, self.environment)
-                    .transpile(&field.ty)?;
+                let generated =
+                    TypeTranspiler::new(&[], &context, self.environment).transpile(&field.ty)?;
 
                 fields.push((
                     identifier.to_string(),
@@ -304,7 +306,7 @@ impl TypeScriptBehaviorEmitter {
         method: &syn::ImplItemFn,
         context: &RustSourceContext,
         items: &[Item],
-        types: &mut Vec<MappedType>,
+        types: &mut Vec<TypeScriptType<RustTypeTranspiledIntoTs>>,
     ) -> Result<String, Box<dyn Error>> {
         let has_receiver = method
             .sig
@@ -446,9 +448,9 @@ impl TypeScriptBehaviorEmitter {
         owner: &str,
         rust_type: &Type,
         context: &RustSourceContext,
-    ) -> Result<MappedType, Box<dyn Error>> {
-        let mut generated = TypeTranspiler::new(&BTreeSet::new(), context, self.environment)
-            .transpile(rust_type)?;
+    ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
+        let mut generated =
+            TypeTranspiler::new(&[], context, self.environment).transpile(rust_type)?;
 
         generated.replace_named_type("Self", owner);
 

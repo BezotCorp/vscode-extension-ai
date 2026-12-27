@@ -1,24 +1,22 @@
-use std::{collections::BTreeSet, error::Error};
+use std::error::Error;
 
 use syn::{Expr, Lit, PathSegment, Type};
 
 use crate::{
     ecosystem_ecmascript::{JsEnvironment, TypeScriptType},
     ecosystem_rust::{PathSegmentArguments, RustSourceContext},
-    language_mappings::{
-        MappedType, RuntimeTypeTranspiler, RustResultTs, RustTypeTranspiledIntoTs,
-    },
+    language_mappings::{RuntimeTypeTranspiler, RustResultTs, RustTypeTranspiledIntoTs},
 };
 
 pub(crate) struct TypeTranspiler<'a> {
-    generic_parameters: &'a BTreeSet<String>,
+    generic_parameters: &'a [String],
     context: &'a RustSourceContext,
     environment: Option<JsEnvironment>,
 }
 
 impl<'a> TypeTranspiler<'a> {
     pub(crate) fn new(
-        generic_parameters: &'a BTreeSet<String>,
+        generic_parameters: &'a [String],
         context: &'a RustSourceContext,
         environment: Option<JsEnvironment>,
     ) -> Self {
@@ -29,7 +27,10 @@ impl<'a> TypeTranspiler<'a> {
         }
     }
 
-    pub(crate) fn transpile(&self, rust_type: &Type) -> Result<MappedType, Box<dyn Error>> {
+    pub(crate) fn transpile(
+        &self,
+        rust_type: &Type,
+    ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         match rust_type {
             Type::Path(path) => {
                 if path.qself.is_some() {
@@ -135,7 +136,7 @@ impl<'a> TypeTranspiler<'a> {
         &self,
         segment: &PathSegment,
         resolved_path: &str,
-    ) -> Result<MappedType, Box<dyn Error>> {
+    ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let rust_name = segment.ident.to_string();
 
         if self.generic_parameters.contains(&rust_name) {

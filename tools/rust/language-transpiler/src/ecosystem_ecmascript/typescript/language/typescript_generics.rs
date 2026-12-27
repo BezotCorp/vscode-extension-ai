@@ -1,12 +1,10 @@
-use std::collections::BTreeSet;
-
 /* The <T, U> clause of a TypeScript declaration. */
 pub(crate) struct TypeScriptGenerics<'a> {
-    names: &'a BTreeSet<String>,
+    names: &'a [String],
 }
 
 impl<'a> TypeScriptGenerics<'a> {
-    pub(crate) fn new(names: &'a BTreeSet<String>) -> Self {
+    pub(crate) fn new(names: &'a [String]) -> Self {
         Self { names }
     }
 

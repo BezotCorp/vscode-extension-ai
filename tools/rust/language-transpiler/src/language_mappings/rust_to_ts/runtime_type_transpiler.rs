@@ -1,8 +1,8 @@
 use std::error::Error;
 
 use crate::{
-    ecosystem_ecmascript::{JsEnvironment, TypeScriptType},
-    language_mappings::{MappedType, NodeWebSocketTypes, TcpTypes},
+    ecosystem_ecmascript::{JsEnvironment, NodeWebSocketTypes, TcpTypes, TypeScriptType},
+    language_mappings::RustTypeTranspiledIntoTs,
 };
 
 pub(crate) struct RuntimeTypeTranspiler {
@@ -14,13 +14,25 @@ impl RuntimeTypeTranspiler {
         Self { environment }
     }
 
-    pub(crate) fn transpile(&self, rust_path: &str) -> Option<Result<MappedType, Box<dyn Error>>> {
+    pub(crate) fn transpile(
+        &self,
+        rust_path: &str,
+    ) -> Option<Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>>> {
         if rust_path.starts_with("tokio_tungstenite::") || rust_path.starts_with("tungstenite::") {
             let name = rust_path.rsplit("::").next().unwrap_or_default();
 
-            if let Some(websocket_type) = NodeWebSocketTypes::for_environment(self.environment)
-                .and_then(|types| types.type_named(name))
-            {
+            let mapped_name = match name {
+                "WebSocketStream" => Some("NodeWebSocketStream"),
+                "WebSocketConfig" => Some("NodeWebSocketConfig"),
+                "Bytes" => Some("Bytes"),
+                "Utf8Bytes" => Some("Utf8Bytes"),
+                _ => None,
+            };
+
+            if let Some(websocket_type) = mapped_name.and_then(|name| {
+                NodeWebSocketTypes::for_environment(self.environment)
+                    .and_then(|types| types.type_named(name))
+            }) {
                 return Some(Ok(websocket_type));
             }
         }
@@ -32,7 +44,15 @@ impl RuntimeTypeTranspiler {
             | "tungstenite::Error" => Some(Ok(TypeScriptType::raw("Error"))),
 
             "std::net::TcpListener" | "tokio::net::TcpListener" => {
-                Some(TcpTypes::for_environment(self.environment).listener())
+                if self.environment == Some(JsEnvironment::Node) {
+                    Some(Ok(TypeScriptType::external(
+                        "./node_runtime",
+                        "NodeTcpListener",
+                        "NodeTcpListener",
+                    )))
+                } else {
+                    Some(TcpTypes::for_environment(self.environment).listener())
+                }
             }
 
             "std::net::TcpStream" | "tokio::net::TcpStream" => {

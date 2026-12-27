@@ -6,16 +6,13 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use crate::{
-    ecosystem_ecmascript::{JsEnvironment, TypeChecker, TypeScriptValidator},
-    generated_path::GeneratedPath,
-    projection::Projection,
-};
+use crate::{generated_path::GeneratedPath, projection::Projection};
 
 pub(crate) struct GeneratedDirectory {
     root: PathBuf,
     projections: Vec<Projection>,
     dependencies: Vec<GeneratedDirectory>,
+    allowed_path: fn(&Path) -> bool,
 }
 
 impl GeneratedDirectory {
@@ -25,17 +22,19 @@ impl GeneratedDirectory {
         root: impl Into<PathBuf>,
         projections: Vec<Projection>,
         dependencies: Vec<GeneratedDirectory>,
+        allowed_path: fn(&Path) -> bool,
     ) -> Self {
         Self {
             root: root.into(),
             projections,
             dependencies,
+            allowed_path,
         }
     }
 
     pub(crate) fn generate(
         &self,
-        environment: Option<JsEnvironment>,
+        validate: impl FnOnce(&Path, bool) -> Result<(), Box<dyn Error>>,
     ) -> Result<(), Box<dyn Error>> {
         let previous = self.previous_files()?;
         let expected = self.expected_files();
@@ -44,7 +43,7 @@ impl GeneratedDirectory {
 
         fs::create_dir_all(&self.root)?;
 
-        self.validate_projections(environment)?;
+        self.validate_projections(validate)?;
 
         self.validate_paths(&previous, &expected)?;
 
@@ -113,12 +112,12 @@ impl GeneratedDirectory {
         }
 
         if differences.is_empty() {
-            println!("language-transpiler: generated TypeScript is synchronized.");
+            println!("language-transpiler: generated output is synchronized.");
             return Ok(());
         }
 
         Err(format!(
-            "generated TypeScript is not synchronized:\n{}",
+            "generated output is not synchronized:\n{}",
             differences
                 .into_iter()
                 .map(|path| format!("  {path}"))
@@ -130,7 +129,7 @@ impl GeneratedDirectory {
 
     fn validate_projections(
         &self,
-        environment: Option<JsEnvironment>,
+        validate: impl FnOnce(&Path, bool) -> Result<(), Box<dyn Error>>,
     ) -> Result<(), Box<dyn Error>> {
         let directory = self.create_validation_directory()?;
 
@@ -140,8 +139,7 @@ impl GeneratedDirectory {
                     projection.write(&directory)?;
                 }
 
-                TypeChecker::for_environment(environment)
-                    .check(&TypeScriptValidator::new(&directory))
+                validate(&directory, false)
             } else {
                 let mut common = self.root.normalized()?;
 
@@ -151,7 +149,7 @@ impl GeneratedDirectory {
 
                 let staged = self.stage(&projects, &common)?;
 
-                TypeScriptValidator::new(&staged).validate_project()
+                validate(&staged, true)
             }
         })();
 
@@ -221,7 +219,7 @@ impl GeneratedDirectory {
             }
         }
 
-        Err("cannot allocate a TypeScript validation directory".into())
+        Err("cannot allocate a validation directory".into())
     }
 
     fn expected_files(&self) -> BTreeSet<String> {
@@ -294,12 +292,7 @@ impl GeneratedDirectory {
             return Err(format!("invalid generated path: {entry}").into());
         }
 
-        let allowed = path == Path::new("package.json")
-            || path == Path::new("tsconfig.json")
-            || (path.starts_with("src")
-                && path.extension().is_some_and(|extension| extension == "ts"));
-
-        if !allowed {
+        if !(self.allowed_path)(path) {
             return Err(format!("invalid generated path: {}", path.display()).into());
         }
 

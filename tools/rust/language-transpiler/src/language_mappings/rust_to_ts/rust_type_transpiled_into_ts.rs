@@ -1,8 +1,10 @@
+use crate::ecosystem_ecmascript::TypeScriptType;
+
 use std::error::Error;
 
 use crate::language_mappings::{
-    CharTs, DurationTs, F32Ts, I8Ts, I16Ts, I32Ts, I64Ts, I128Ts, IsizeTs, MappedType,
-    SocketAddrTs, U8Ts, U16Ts, U32Ts, U64Ts, U128Ts, UsizeTs,
+    CharTs, DurationTs, F32Ts, I8Ts, I16Ts, I32Ts, I64Ts, I128Ts, IsizeTs, SocketAddrTs, U8Ts,
+    U16Ts, U32Ts, U64Ts, U128Ts, UsizeTs,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -78,8 +80,8 @@ impl RustTypeTranspiledIntoTs {
     }
 
     /* The TypeScript type that refers to this declaration. */
-    pub(crate) fn typescript_type(self) -> MappedType {
-        MappedType::declared(self.typescript_name(), self)
+    pub(crate) fn typescript_type(self) -> TypeScriptType<RustTypeTranspiledIntoTs> {
+        TypeScriptType::<RustTypeTranspiledIntoTs>::declared(self.typescript_name(), self)
     }
 
     pub(crate) fn definition(self, pointer_width: u16) -> Result<String, Box<dyn Error>> {

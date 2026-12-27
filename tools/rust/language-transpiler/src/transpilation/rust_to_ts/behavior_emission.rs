@@ -1,16 +1,18 @@
+use crate::ecosystem_ecmascript::TypeScriptFile;
+
 use std::collections::BTreeSet;
 
-use crate::language_mappings::MappedFile;
+use crate::language_mappings::RustTypeTranspiledIntoTs;
 
 pub(crate) struct BehaviorEmission {
-    files: Vec<MappedFile>,
+    files: Vec<TypeScriptFile<RustTypeTranspiledIntoTs>>,
     value_exports: BTreeSet<String>,
     uses_rust_runtime: bool,
 }
 
 impl BehaviorEmission {
     pub(crate) fn new(
-        files: Vec<MappedFile>,
+        files: Vec<TypeScriptFile<RustTypeTranspiledIntoTs>>,
         value_exports: BTreeSet<String>,
         uses_rust_runtime: bool,
     ) -> Self {
@@ -21,7 +23,7 @@ impl BehaviorEmission {
         }
     }
 
-    pub(crate) fn files(self) -> Vec<MappedFile> {
+    pub(crate) fn files(self) -> Vec<TypeScriptFile<RustTypeTranspiledIntoTs>> {
         self.files
     }
 
