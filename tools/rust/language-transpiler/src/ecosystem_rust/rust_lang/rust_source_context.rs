@@ -59,6 +59,14 @@ impl RustSourceContext {
             }
 
             UseTree::Name(name) => {
+                if name.ident == "self" && !prefix.is_empty() {
+                    if let Some(alias) = prefix.rsplit("::").next() {
+                        self.imports.insert(alias.to_owned(), prefix.clone());
+                    }
+
+                    return;
+                }
+
                 let full = if prefix.is_empty() {
                     name.ident.to_string()
                 } else {
@@ -69,6 +77,11 @@ impl RustSourceContext {
             }
 
             UseTree::Rename(rename) => {
+                if rename.ident == "self" && !prefix.is_empty() {
+                    self.imports.insert(rename.rename.to_string(), prefix);
+                    return;
+                }
+
                 let full = if prefix.is_empty() {
                     rename.ident.to_string()
                 } else {

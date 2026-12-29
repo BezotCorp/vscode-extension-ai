@@ -79,6 +79,27 @@ impl RustTypeTranspiledIntoTs {
         }
     }
 
+    pub(crate) fn typescript_constructor_name(self) -> &'static str {
+        match self {
+            Self::I8 => "i8",
+            Self::U8 => "u8",
+            Self::I16 => "i16",
+            Self::U16 => "u16",
+            Self::I32 => "i32",
+            Self::U32 => "u32",
+            Self::I64 => "i64",
+            Self::U64 => "u64",
+            Self::I128 => "i128",
+            Self::U128 => "u128",
+            Self::Isize => "isize",
+            Self::Usize => "usize",
+            Self::F32 => "f32",
+            Self::Char => "rustChar",
+            Self::Duration => "rustDuration",
+            Self::SocketAddr => "rustSocketAddr",
+        }
+    }
+
     pub(crate) fn is_integer(self) -> bool {
         matches!(
             self,

@@ -9,7 +9,8 @@ use syn::{FnArg, ImplItem, Item, ItemImpl, Pat, ReturnType, Type, Visibility};
 use crate::{
     ecosystem_ecmascript::{JsEnvironment, TypeScriptFile, TypeScriptText, TypeScriptType},
     ecosystem_rust::{
-        DerivedDefault, ImplOwner, RustIdentifier, RustProgram, RustSourceContext, SynTypeReading,
+        DerivedDefault, ImplOwner, RustIdentifier, RustProgram, RustSourceContext, SerdeAttributes,
+        SynTypeReading,
     },
     language_mappings::{RustName, RustResultTs, RustRuntimeTs, RustTypeTranspiledIntoTs},
     transpilation::{
@@ -18,13 +19,17 @@ use crate::{
     },
 };
 
-pub(crate) struct TypeScriptBehaviorEmitter {
+pub(crate) struct TypeScriptBehaviorEmitter<'a> {
+    semantic_items: &'a [Item],
     environment: Option<JsEnvironment>,
 }
 
-impl TypeScriptBehaviorEmitter {
-    pub(crate) fn new(environment: Option<JsEnvironment>) -> Self {
-        Self { environment }
+impl<'a> TypeScriptBehaviorEmitter<'a> {
+    pub(crate) fn new(semantic_items: &'a [Item], environment: Option<JsEnvironment>) -> Self {
+        Self {
+            semantic_items,
+            environment,
+        }
     }
 
     pub(crate) fn emit(
@@ -113,6 +118,47 @@ impl TypeScriptBehaviorEmitter {
                 continue;
             }
 
+            self.validate_serialized_structure(structure, semantic_items)?;
+
+            let mut method_names = BTreeMap::new();
+
+            if structure.derives_default()? {
+                method_names.insert((true, "default".to_owned()), "derived Default".to_owned());
+            }
+
+            for method in &methods {
+                let source = method.sig.ident.to_string();
+                let name = str::method_name(&source);
+
+                let is_static = !method
+                    .sig
+                    .inputs
+                    .iter()
+                    .any(|input| matches!(input, FnArg::Receiver(_)));
+
+                if name == "constructor"
+                    || (is_static
+                        && matches!(
+                            name.as_str(),
+                            "prototype" | "name" | "length" | "caller" | "arguments"
+                        ))
+                {
+                    return Err(format!(
+                        "reserved TypeScript method name: {owner}::{source} maps to {name}",
+                    )
+                    .into());
+                }
+
+                if let Some(previous) =
+                    method_names.insert((is_static, name.clone()), source.clone())
+                {
+                    return Err(format!(
+                        "TypeScript method name collision in {owner}: {previous} and {source} map to {name}",
+                    )
+                    .into());
+                }
+            }
+
             let mut types = Vec::<TypeScriptType<RustTypeTranspiledIntoTs>>::new();
 
             let mut fields = Vec::new();
@@ -125,7 +171,8 @@ impl TypeScriptBehaviorEmitter {
                 };
 
                 let generated =
-                    TypeTranspiler::new(&[], &context, self.environment).transpile(&field.ty)?;
+                    TypeTranspiler::new(self.semantic_items, &[], &context, self.environment)
+                        .transpile(&field.ty)?;
 
                 fields.push((
                     identifier.to_string(),
@@ -153,8 +200,13 @@ impl TypeScriptBehaviorEmitter {
             }
 
             if structure.derives_default()? {
-                generated_methods
-                    .push_str(&TypeScriptDefaultMethod::new(structure, &owner).render()?);
+                let transpiler =
+                    TypeTranspiler::new(self.semantic_items, &[], &context, self.environment);
+
+                generated_methods.push_str(
+                    &TypeScriptDefaultMethod::new(structure, &owner, semantic_items, &transpiler)
+                        .render(&mut types)?,
+                );
             }
 
             let mut content = String::new();
@@ -258,7 +310,10 @@ impl TypeScriptBehaviorEmitter {
                 })
                 .ok_or("executable has no main function")?;
 
-            files.push(main.typescript_executable(semantic_items, modules)?);
+            let type_transpiler =
+                TypeTranspiler::new(self.semantic_items, &[], &context, self.environment);
+
+            files.push(main.typescript_executable(semantic_items, modules, &type_transpiler)?);
 
             uses_rust_runtime = true;
         }
@@ -284,7 +339,15 @@ impl TypeScriptBehaviorEmitter {
             .iter()
             .any(|input| matches!(input, FnArg::Receiver(_)));
 
-        let mut emitter = TypeScriptExpressionEmitter::new(owner.to_owned(), items, &method.sig);
+        let type_transpiler =
+            TypeTranspiler::new(self.semantic_items, &[], context, self.environment);
+
+        let mut emitter = TypeScriptExpressionEmitter::new(
+            owner.to_owned(),
+            items,
+            &method.sig,
+            &type_transpiler,
+        );
 
         let mut parameters = Vec::new();
 
@@ -415,6 +478,67 @@ impl TypeScriptBehaviorEmitter {
         ))
     }
 
+    fn validate_serialized_structure(
+        &self,
+        structure: &syn::ItemStruct,
+        semantic_items: &[Item],
+    ) -> Result<(), Box<dyn Error>> {
+        if !SerdeAttributes::has_serialized_representation(&structure.attrs) {
+            return Ok(());
+        }
+
+        let owner = structure.ident.to_string();
+
+        let attributes = SerdeAttributes::parse(&structure.attrs)?;
+
+        let syn::Fields::Named(fields) = &structure.fields else {
+            return Err(format!(
+                "serialized structure {owner} cannot be represented by an object class"
+            )
+            .into());
+        };
+
+        for field in &fields.named {
+            let identifier = field
+                .ident
+                .as_ref()
+                .ok_or("missing named structure field")?;
+
+            let name = identifier.to_string();
+
+            let field_attributes = SerdeAttributes::parse(&field.attrs)?;
+
+            if field_attributes.skipped() {
+                return Err(format!(
+                    "serialized class {owner}::{name} requires explicit serialization for skipped fields"
+                ).into());
+            }
+
+            let serialized_name =
+                field_attributes.serialized_field_name(&name, attributes.rename_all())?;
+
+            let class_name = semantic_items.typescript_field_name(&owner, &name);
+
+            if serialized_name != class_name {
+                return Err(format!(
+                    "serialized class {owner}::{name} has incompatible field names:                      serialized as {serialized_name}, emitted as {class_name}"
+                ).into());
+            }
+
+            if field
+                .attrs
+                .iter()
+                .any(|attribute| attribute.path().is_ident("serde"))
+            {
+                return Err(format!(
+                    "serialized class {owner}::{name} requires explicit handling of field serialization attributes"
+                ).into());
+            }
+        }
+
+        Ok(())
+    }
+
     fn transpile_signature_type(
         &self,
         owner: &str,
@@ -422,7 +546,8 @@ impl TypeScriptBehaviorEmitter {
         context: &RustSourceContext,
     ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let mut generated =
-            TypeTranspiler::new(&[], context, self.environment).transpile(rust_type)?;
+            TypeTranspiler::new(self.semantic_items, &[], context, self.environment)
+                .transpile(rust_type)?;
 
         generated.replace_named_type("Self", owner);
 

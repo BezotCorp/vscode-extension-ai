@@ -13,13 +13,50 @@ pub(crate) struct CrateConfiguration {
     output: PathBuf,
     #[serde(default, rename = "runtime")]
     environment: Option<ConfiguredEnvironment>,
-    #[serde(default)]
-    publish: bool,
-    #[serde(default, rename = "package")]
-    package_name: Option<String>,
+    #[serde(skip)]
+    runtimes: Vec<ConfiguredEnvironment>,
 }
 
 impl CrateConfiguration {
+    pub(crate) fn new(
+        source: PathBuf,
+        output: PathBuf,
+        runtimes: Vec<ConfiguredEnvironment>,
+    ) -> Self {
+        Self {
+            source,
+            output,
+            environment: runtimes.first().copied(),
+            runtimes,
+        }
+    }
+
+    pub(crate) fn environments(&self) -> Vec<Option<JsEnvironment>> {
+        if self.runtimes.is_empty() {
+            return vec![self.environment()];
+        }
+
+        self.runtimes
+            .iter()
+            .map(|runtime| runtime.environment())
+            .collect()
+    }
+
+    pub(crate) fn for_environment(&self, environment: Option<JsEnvironment>) -> Self {
+        let mut configuration = self.clone();
+
+        configuration.runtimes.clear();
+        configuration.environment = Some(match environment {
+            Some(JsEnvironment::Node) => ConfiguredEnvironment::Node,
+            Some(JsEnvironment::Bun) => ConfiguredEnvironment::Bun,
+            Some(JsEnvironment::Deno) => ConfiguredEnvironment::Deno,
+            Some(JsEnvironment::Browser) => ConfiguredEnvironment::Browser,
+            None => ConfiguredEnvironment::Generic,
+        });
+
+        configuration
+    }
+
     pub(crate) fn resolve_from(&mut self, directory: &Path) {
         if self.source.is_relative() {
             self.source = directory.join(&self.source);
@@ -36,14 +73,6 @@ impl CrateConfiguration {
 
     pub(crate) fn output(&self) -> &Path {
         &self.output
-    }
-
-    pub(crate) fn publish(&self) -> bool {
-        self.publish
-    }
-
-    pub(crate) fn package_name(&self) -> Option<&str> {
-        self.package_name.as_deref()
     }
 
     /*

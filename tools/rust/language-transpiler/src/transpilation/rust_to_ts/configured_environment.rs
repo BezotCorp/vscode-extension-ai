@@ -3,7 +3,7 @@ use serde::Deserialize;
 use crate::ecosystem_ecmascript::JsEnvironment;
 
 /* What "runtime" may say in the configuration file. */
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ConfiguredEnvironment {
     Node,

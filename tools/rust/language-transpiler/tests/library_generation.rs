@@ -26,8 +26,8 @@ fn generates_product_catalog() {
         &[
             "-e",
             r#"
-const assert = require("node:assert/strict");
-const { Catalog, Product, u32 } = require("./dist/index.js");
+import assert from "node:assert/strict";
+import { Catalog, Product, u32 } from "./dist/index.js";
 
 const catalog = Catalog.default();
 

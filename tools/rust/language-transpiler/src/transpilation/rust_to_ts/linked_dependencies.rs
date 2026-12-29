@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
     path::PathBuf,
+    rc::Rc,
 };
 
 use syn::Item;
@@ -16,10 +17,12 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct LinkedDependencies {
     packages: BTreeMap<String, String>,
+    variants: BTreeMap<String, String>,
+    versions: BTreeMap<String, String>,
     type_modules: BTreeMap<String, String>,
     strict_types: BTreeMap<RustTypeTranspiledIntoTs, String>,
     semantic_items: BTreeMap<PathBuf, Vec<Item>>,
-    directories: Vec<GeneratedDirectory>,
+    directories: Vec<Rc<GeneratedDirectory>>,
 }
 
 impl LinkedDependencies {
@@ -27,12 +30,23 @@ impl LinkedDependencies {
         &mut self,
         name: &str,
         relative: String,
+        version: String,
     ) -> Result<(), Box<dyn Error>> {
         if self.packages.insert(name.to_owned(), relative).is_some() {
             return Err(format!("duplicate generated package name: {name}").into());
         }
 
+        self.versions.insert(name.to_owned(), version);
+
         Ok(())
+    }
+
+    pub(crate) fn select_variant(&mut self, package: &str, variant: &str) {
+        self.variants.insert(package.to_owned(), variant.to_owned());
+    }
+
+    pub(crate) fn variants(&self) -> &BTreeMap<String, String> {
+        &self.variants
     }
 
     pub(crate) fn add_type_module(
@@ -62,7 +76,7 @@ impl LinkedDependencies {
         self.semantic_items.entry(source).or_insert(items);
     }
 
-    pub(crate) fn add_directory(&mut self, directory: GeneratedDirectory) {
+    pub(crate) fn add_directory(&mut self, directory: Rc<GeneratedDirectory>) {
         self.directories.push(directory);
     }
 
@@ -72,6 +86,10 @@ impl LinkedDependencies {
 
     pub(crate) fn packages(&self) -> &BTreeMap<String, String> {
         &self.packages
+    }
+
+    pub(crate) fn versions(&self) -> &BTreeMap<String, String> {
+        &self.versions
     }
 
     pub(crate) fn package_declaring(&self, strict_type: RustTypeTranspiledIntoTs) -> Option<&str> {
@@ -144,6 +162,7 @@ impl LinkedDependencies {
         self,
         root: impl Into<PathBuf>,
         projections: Vec<Projection>,
+        validation_projections: Vec<Projection>,
         public_types: BTreeSet<String>,
         strict_types: BTreeSet<RustTypeTranspiledIntoTs>,
     ) -> TranspiledPackage {
@@ -151,6 +170,7 @@ impl LinkedDependencies {
             GeneratedDirectory::new(
                 root,
                 projections,
+                validation_projections,
                 self.directories,
                 TranspiledPackage::allows_generated_path,
             ),

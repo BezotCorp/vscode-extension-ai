@@ -41,10 +41,6 @@ impl RustInteger {
         self.signed
     }
 
-    pub(crate) fn is_bigint(self) -> bool {
-        self.width >= 64
-    }
-
     pub(crate) fn converts_losslessly_to(self, destination: Self) -> bool {
         match (self.signed, destination.signed) {
             (false, true) => destination.width > self.width,

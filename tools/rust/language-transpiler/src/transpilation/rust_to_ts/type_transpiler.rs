@@ -1,14 +1,15 @@
-use std::error::Error;
+use std::{collections::BTreeSet, error::Error};
 
-use syn::{Expr, Lit, PathSegment, Type};
+use syn::{Expr, Fields, Item, Lit, PathSegment, Type};
 
 use crate::{
     ecosystem_ecmascript::{JsEnvironment, TypeScriptType},
-    ecosystem_rust::{PathSegmentArguments, RustSourceContext},
+    ecosystem_rust::{PathSegmentArguments, RustSourceContext, SerdeAttributes},
     language_mappings::{RuntimeTypeTranspiler, RustResultTs, RustTypeTranspiledIntoTs},
 };
 
 pub(crate) struct TypeTranspiler<'a> {
+    semantic_items: &'a [Item],
     generic_parameters: &'a [String],
     context: &'a RustSourceContext,
     environment: Option<JsEnvironment>,
@@ -16,11 +17,13 @@ pub(crate) struct TypeTranspiler<'a> {
 
 impl<'a> TypeTranspiler<'a> {
     pub(crate) fn new(
+        semantic_items: &'a [Item],
         generic_parameters: &'a [String],
         context: &'a RustSourceContext,
         environment: Option<JsEnvironment>,
     ) -> Self {
         Self {
+            semantic_items,
             generic_parameters,
             context,
             environment,
@@ -132,16 +135,205 @@ impl<'a> TypeTranspiler<'a> {
         }
     }
 
+    pub(crate) fn validate_option_payload(&self, rust_type: &Type) -> Result<(), Box<dyn Error>> {
+        let mapped = self.transpile(rust_type)?;
+
+        if self.payload_can_be_null(rust_type, &mut BTreeSet::new())?
+            || matches!(mapped.expression(), "null" | "unknown" | "any")
+            || mapped.expression().ends_with(" | null")
+        {
+            return Err("Option payload cannot share the null representation of None".into());
+        }
+
+        Ok(())
+    }
+
+    fn payload_can_be_null(
+        &self,
+        rust_type: &Type,
+        active: &mut BTreeSet<String>,
+    ) -> Result<bool, Box<dyn Error>> {
+        match rust_type {
+            Type::Reference(reference) => self.payload_can_be_null(&reference.elem, active),
+
+            Type::Paren(parenthesized) => self.payload_can_be_null(&parenthesized.elem, active),
+
+            Type::Group(group) => self.payload_can_be_null(&group.elem, active),
+
+            Type::Tuple(tuple) => Ok(tuple.elems.is_empty()),
+
+            Type::Path(path) => {
+                let segment = path
+                    .path
+                    .segments
+                    .last()
+                    .ok_or("Rust type path has no segment")?;
+
+                let resolved = self.context.resolve_type_path(&path.path);
+
+                let name = resolved
+                    .rsplit("::")
+                    .next()
+                    .ok_or("cannot resolve Option payload")?;
+
+                if self
+                    .generic_parameters
+                    .iter()
+                    .any(|parameter| parameter == name)
+                {
+                    return Err(format!(
+                        "cannot guarantee a non-null representation for generic Option payload {name}"
+                    ).into());
+                }
+
+                for item in self.semantic_items {
+                    match item {
+                        Item::Type(alias) if alias.ident == name => {
+                            if !alias.generics.params.is_empty() {
+                                return Err(format!(
+                                    "generic alias {name} requires explicit substitution before checking Option representation"
+                                ).into());
+                            }
+
+                            if !active.insert(name.to_owned()) {
+                                return Err(format!("cyclic Rust type alias: {name}").into());
+                            }
+
+                            let result = self.payload_can_be_null(&alias.ty, active);
+
+                            active.remove(name);
+
+                            return result;
+                        }
+
+                        Item::Struct(structure) if structure.ident == name => {
+                            if !SerdeAttributes::has_serialized_representation(&structure.attrs) {
+                                return Ok(false);
+                            }
+
+                            match &structure.fields {
+                                Fields::Unit => return Ok(true),
+
+                                Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                                    if !structure.generics.params.is_empty() {
+                                        return Err(format!(
+                                            "generic newtype {name} requires explicit substitution before checking Option representation"
+                                        ).into());
+                                    }
+
+                                    if !active.insert(name.to_owned()) {
+                                        return Err(format!(
+                                            "recursive nullable Rust representation: {name}"
+                                        )
+                                        .into());
+                                    }
+
+                                    let field =
+                                        fields.unnamed.first().ok_or("missing newtype field")?;
+
+                                    let result = self.payload_can_be_null(&field.ty, active);
+
+                                    active.remove(name);
+
+                                    return result;
+                                }
+
+                                _ => return Ok(false),
+                            }
+                        }
+
+                        Item::Enum(enumeration) if enumeration.ident == name => {
+                            let attributes = SerdeAttributes::parse(&enumeration.attrs)?;
+
+                            if !attributes.untagged() {
+                                return Ok(false);
+                            }
+
+                            if !active.insert(name.to_owned()) {
+                                return Err(format!(
+                                    "recursive untagged Rust representation: {name}"
+                                )
+                                .into());
+                            }
+
+                            let result = (|| {
+                                for variant in &enumeration.variants {
+                                    match &variant.fields {
+                                        Fields::Unit => return Ok(true),
+
+                                        Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
+                                            if !enumeration.generics.params.is_empty() {
+                                                return Err(format!(
+                                                    "generic untagged enum {name} requires explicit substitution before checking Option representation"
+                                                ).into());
+                                            }
+
+                                            let field = fields
+                                                .unnamed
+                                                .first()
+                                                .ok_or("missing enum payload")?;
+
+                                            if self.payload_can_be_null(&field.ty, active)? {
+                                                return Ok(true);
+                                            }
+                                        }
+
+                                        _ => {}
+                                    }
+                                }
+
+                                Ok(false)
+                            })();
+
+                            active.remove(name);
+
+                            return result;
+                        }
+
+                        _ => {}
+                    }
+                }
+
+                match name {
+                    "Option" => Ok(true),
+
+                    "Box" | "Rc" | "Arc" => {
+                        self.payload_can_be_null(segment.single_type_argument()?, active)
+                    }
+
+                    "Cow" => {
+                        let arguments = segment.type_arguments()?;
+                        let value = arguments.last().ok_or("Cow requires a value type")?;
+
+                        self.payload_can_be_null(value, active)
+                    }
+
+                    "Value" if resolved == "serde_json::Value" => Ok(true),
+
+                    _ => Ok(false),
+                }
+            }
+
+            _ => Ok(false),
+        }
+    }
+
     fn transpile_path(
         &self,
         segment: &PathSegment,
         resolved_path: &str,
     ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
-        let rust_name = segment.ident.to_string();
+        let identifier = segment.ident.to_string();
 
-        if self.generic_parameters.contains(&rust_name) {
-            return Ok(TypeScriptType::raw(rust_name));
+        if self.generic_parameters.contains(&identifier) {
+            return Ok(TypeScriptType::raw(identifier));
         }
+
+        let rust_name = resolved_path
+            .rsplit("::")
+            .next()
+            .unwrap_or(&identifier)
+            .to_owned();
 
         if let Some(strict_type) = RustTypeTranspiledIntoTs::from_rust_ident(&rust_name) {
             return Ok(strict_type.typescript_type());
@@ -165,15 +357,9 @@ impl<'a> TypeTranspiler<'a> {
 
             "Option" => {
                 let value = segment.single_type_argument()?;
-                let mapped = self.transpile(value)?;
+                self.validate_option_payload(value)?;
 
-                if mapped.expression() == "null" || mapped.expression().ends_with(" | null") {
-                    return Err(
-                        "Option payload cannot share the null representation of None".into(),
-                    );
-                }
-
-                Ok(TypeScriptType::nullable(mapped))
+                Ok(TypeScriptType::nullable(self.transpile(value)?))
             }
 
             "Vec" => {
@@ -219,8 +405,20 @@ impl<'a> TypeTranspiler<'a> {
 
             "HashSet" | "BTreeSet" => {
                 let value = segment.single_type_argument()?;
-
                 let value = self.transpile(value)?;
+
+                let compatible = matches!(value.expression(), "string" | "boolean")
+                    || value.declarations().iter().any(|declaration| {
+                        declaration.is_integer()
+                            && declaration.typescript_name() == value.expression()
+                    });
+
+                if !compatible {
+                    return Err(format!(
+                        "{rust_name} element equality requires an explicit TypeScript mapping"
+                    )
+                    .into());
+                }
 
                 Ok(TypeScriptType::named("Set", vec![value]))
             }
@@ -239,7 +437,7 @@ impl<'a> TypeTranspiler<'a> {
                 Ok(RustResultTs::of(ok, error))
             }
 
-            "Value" => Ok(TypeScriptType::raw("unknown")),
+            "Value" if resolved_path == "serde_json::Value" => Ok(TypeScriptType::raw("unknown")),
 
             _ => {
                 let arguments = segment

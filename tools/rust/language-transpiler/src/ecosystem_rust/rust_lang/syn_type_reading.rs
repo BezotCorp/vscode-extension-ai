@@ -29,6 +29,10 @@ impl SynTypeReading for Type {
         match self {
             Type::Reference(reference) => reference.elem.type_argument(index),
 
+            Type::Paren(parenthesized) => parenthesized.elem.type_argument(index),
+
+            Type::Group(group) => group.elem.type_argument(index),
+
             Type::Path(path) => {
                 let segment = path.path.segments.last()?;
 

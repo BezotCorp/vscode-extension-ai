@@ -148,7 +148,11 @@ impl NumericOperations {
         &[
             "--input-type=module",
             "--eval",
-            r#"
+            &r#"
+const pointerBits = __RUST_POINTER_BITS__;
+const pointer = (value) => pointerBits <= 32
+  ? Number(value)
+  : BigInt(value);
 import assert from 'node:assert/strict';
 import { NumericOperations as Operations } from './dist/index.js';
 
@@ -188,8 +192,11 @@ assert.equal(Operations.narrowShift(255, 1), 254);
 assert.throws(() => Operations.narrowShift(1, 8));
 assert.throws(() => Operations.shiftLeft(1n, 128));
 
-assert.equal(Operations.pointerShift(1n, 63), 1n << 63n);
-assert.throws(() => Operations.pointerShift(1n, 64));
+assert.equal(
+  Operations.pointerShift(pointer(1), pointerBits - 1),
+  pointer(1n << BigInt(pointerBits - 1)),
+);
+assert.throws(() => Operations.pointerShift(pointer(1), pointerBits));
 
 assert.equal(Operations.compound(1n, 2n, 3), 24n);
 
@@ -230,7 +237,8 @@ assert.throws(() => Operations.add(1n, 2));
 assert.throws(() => Operations.add("1", 2));
 assert.throws(() => Operations.union(1, 2n));
 assert.throws(() => Operations.shiftLeft(1, 2));
-"#,
+"#
+            .replace("__RUST_POINTER_BITS__", &usize::BITS.to_string()),
         ],
     );
 

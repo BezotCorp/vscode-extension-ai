@@ -31,7 +31,10 @@ fn generates_order_management_workspace() {
     assert!(application.contains("OrderRepository"));
 
     for package in ["domain", "application", "cli"] {
-        environment.link_generated_dependencies(&format!("generated/{package}"));
+        environment.link_generated_dependencies(
+            &format!("generated/{package}"),
+            &["generated/domain", "generated/application", "generated/cli"],
+        );
     }
 
     environment.build_typescript("generated/cli");

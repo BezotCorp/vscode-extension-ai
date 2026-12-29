@@ -1,28 +1,32 @@
 pub(crate) struct RustIteratorTs;
 
 impl RustIteratorTs {
-    pub(crate) const RUNTIME: &'static str = r#"export function* rustTake<T>(
+    pub(crate) const RUNTIME: &'static str = r#"export function rustTake<T>(
   values: Iterable<T>,
   count: number | bigint,
 ): IterableIterator<T> {
-  let remaining = BigInt(usize.fromInteger(count));
+  const limit = BigInt(usize.fromInteger(count));
 
-  if (remaining <= 0n) {
-    return;
-  }
+  return (function* (): IterableIterator<T> {
+    let remaining = limit;
 
-  const iterator = values[Symbol.iterator]();
-
-  while (remaining > 0n) {
-    const item = iterator.next();
-
-    if (item.done) {
+    if (remaining === 0n) {
       return;
     }
 
-    remaining--;
-    yield item.value;
-  }
+    const iterator = values[Symbol.iterator]();
+
+    while (remaining > 0n) {
+      const item = iterator.next();
+
+      if (item.done) {
+        return;
+      }
+
+      remaining--;
+      yield item.value;
+    }
+  })();
 }
 
 export function rustCount<T>(
@@ -128,30 +132,34 @@ export function rustCollect<T>(
   return Array.from(values);
 }
 
-export function* rustSkip<T>(
+export function rustSkip<T>(
   values: Iterable<T>,
   count: number | bigint,
 ): IterableIterator<T> {
-  let remaining = BigInt(usize.fromInteger(count));
-  const iterator = values[Symbol.iterator]();
+  const limit = BigInt(usize.fromInteger(count));
 
-  while (remaining > 0n) {
-    if (iterator.next().done) {
-      return;
+  return (function* (): IterableIterator<T> {
+    let remaining = limit;
+    const iterator = values[Symbol.iterator]();
+
+    while (remaining > 0n) {
+      if (iterator.next().done) {
+        return;
+      }
+
+      remaining--;
     }
 
-    remaining--;
-  }
+    while (true) {
+      const item = iterator.next();
 
-  while (true) {
-    const item = iterator.next();
+      if (item.done) {
+        return;
+      }
 
-    if (item.done) {
-      return;
+      yield item.value;
     }
-
-    yield item.value;
-  }
+  })();
 }
 "#;
 }

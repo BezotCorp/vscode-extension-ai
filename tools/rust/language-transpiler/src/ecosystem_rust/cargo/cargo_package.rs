@@ -10,6 +10,8 @@ use crate::ecosystem_rust::CargoPackageKind;
 
 pub(crate) struct CargoPackage {
     name: String,
+    version: String,
+    publish_registries: Option<Vec<String>>,
     kind: CargoPackageKind,
     binaries: Vec<String>,
     dependencies: Vec<PathBuf>,
@@ -80,6 +82,30 @@ impl CargoPackage {
             .ok_or("cargo package has no name")?
             .to_owned();
 
+        let version = package
+            .get("version")
+            .and_then(Value::as_str)
+            .ok_or("Cargo package has no version")?
+            .to_owned();
+
+        let publish_registries = match package.get("publish") {
+            Some(Value::Null) => None,
+
+            Some(Value::Array(registries)) => Some(
+                registries
+                    .iter()
+                    .map(|registry| {
+                        registry
+                            .as_str()
+                            .map(str::to_owned)
+                            .ok_or("invalid Cargo publication registry")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+
+            _ => return Err("invalid Cargo publication policy".into()),
+        };
+
         let targets = package
             .get("targets")
             .and_then(Value::as_array)
@@ -143,6 +169,8 @@ impl CargoPackage {
 
         Ok(Self {
             name,
+            version,
+            publish_registries,
             kind,
             binaries,
             dependencies,
@@ -151,6 +179,14 @@ impl CargoPackage {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    pub(crate) fn version(&self) -> &str {
+        &self.version
+    }
+
+    pub(crate) fn publish_registries(&self) -> Option<&[String]> {
+        self.publish_registries.as_deref()
     }
 
     pub(crate) fn kind(&self) -> CargoPackageKind {

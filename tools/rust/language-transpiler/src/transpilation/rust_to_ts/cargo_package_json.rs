@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, error::Error, path::Path};
+use std::{collections::BTreeMap, error::Error};
 
 use serde_json::json;
 
@@ -7,12 +7,9 @@ use crate::{
     ecosystem_rust::CargoPackage,
 };
 
-/* The package.json that describes a Cargo package once transpiled. */
+/* Maps Cargo package metadata into an ECMAScript package manifest. */
 pub(crate) struct CargoPackageJson<'a> {
     package: &'a CargoPackage,
-    name: Option<&'a str>,
-    publish: bool,
-    output: &'a Path,
     environment: Option<JsEnvironment>,
     dependencies: &'a BTreeMap<String, String>,
 }
@@ -20,34 +17,69 @@ pub(crate) struct CargoPackageJson<'a> {
 impl<'a> CargoPackageJson<'a> {
     pub(crate) fn new(
         package: &'a CargoPackage,
-        name: Option<&'a str>,
-        publish: bool,
-        output: &'a Path,
         environment: Option<JsEnvironment>,
         dependencies: &'a BTreeMap<String, String>,
     ) -> Self {
         Self {
             package,
-            name,
-            publish,
-            output,
             environment,
             dependencies,
         }
     }
 
+    pub(crate) fn package_name(package: &CargoPackage) -> String {
+        package.name().to_ascii_lowercase()
+    }
+
+    pub(crate) fn is_private(package: &CargoPackage) -> bool {
+        package.publish_registries().is_some()
+    }
+
+    pub(crate) fn render_distribution(
+        &self,
+        environments: &[Option<JsEnvironment>],
+    ) -> Result<String, Box<dyn Error>> {
+        let package = self.package;
+
+        if !package.kind().has_library() || package.kind().has_binary() {
+            return Err("multiple runtime distribution currently requires a library".into());
+        }
+
+        let mut manifest = TypeScriptPackageJson::new(
+            Self::package_name(package),
+            package.version().to_owned(),
+            Self::is_private(package),
+            None,
+            self.dependencies,
+        )?;
+
+        manifest.add_distribution(environments);
+
+        manifest.set(
+            "languageTranspiler",
+            json!({
+                "sourcePackage": package.name(),
+                "cargoTargetKind": package.kind().as_str(),
+                "cargoBinaries": package.binaries(),
+                "runtimes": environments
+                    .iter()
+                    .map(|environment| {
+                        environment.map_or("generic", JsEnvironment::as_str)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        );
+
+        manifest.render()
+    }
+
     pub(crate) fn render(&self) -> Result<String, Box<dyn Error>> {
         let package = self.package;
 
-        let name = self
-            .name
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("@generated/{}", package.name()));
-
         let mut manifest = TypeScriptPackageJson::new(
-            name,
-            !self.publish,
-            self.output,
+            Self::package_name(package),
+            package.version().to_owned(),
+            Self::is_private(package),
             self.environment,
             self.dependencies,
         )?;

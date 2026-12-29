@@ -124,18 +124,25 @@ impl Collections {
         &[
             "--input-type=module",
             "--eval",
-            r#"
+            &r#"
+const pointerBits = __RUST_POINTER_BITS__;
+const pointer = (value) => pointerBits <= 32
+  ? Number(value)
+  : BigInt(value);
 import assert from 'node:assert/strict';
 import { Collections } from './dist/index.js';
+import { rustTake, rustSkip } from './dist/rust_runtime.js';
+
+const pointerMaximum = pointer((1n << BigInt(pointerBits)) - 1n);
 
 assert.equal(Collections.first([]), null);
 assert.equal(Collections.first([false, true]), false);
 assert.equal(Collections.last([]), null);
 assert.equal(Collections.last([true, false]), false);
 
-assert.equal(Collections.get([true, false], 1n), false);
-assert.equal(Collections.get([true], 5n), null);
-assert.equal(Collections.get([true], 18446744073709551615n), null);
+assert.equal(Collections.get([true, false], pointer(1)), false);
+assert.equal(Collections.get([true], pointer(5)), null);
+assert.equal(Collections.get([true], pointerMaximum), null);
 
 assert.equal(Collections.pop([]), null);
 assert.equal(Collections.pop([true, false]), false);
@@ -144,9 +151,9 @@ assert.deepEqual(Collections.mutate([true, false]), [true, false]);
 assert.deepEqual(Collections.mutate([]), [true]);
 assert.deepEqual(Collections.clear([true, false]), []);
 
-assert.equal(Collections.count([true, false], 0n), 0n);
-assert.equal(Collections.count([true, false], 1n), 1n);
-assert.equal(Collections.count([true, false], 5n), 2n);
+assert.equal(Collections.count([true, false], pointer(0)), pointer(0));
+assert.equal(Collections.count([true, false], pointer(1)), pointer(1));
+assert.equal(Collections.count([true, false], pointer(5)), pointer(2));
 
 assert.equal(Collections.any([]), false);
 assert.equal(Collections.any([false, true]), true);
@@ -174,26 +181,26 @@ assert.equal(Collections.allThenNext([true, false, true]), true);
 assert.equal(Collections.allThenNext([false, false]), false);
 assert.equal(Collections.allThenNext([true, true]), null);
 
-assert.equal(Collections.skipTake([true, false, true], 0n, 0n), 0n);
-assert.equal(Collections.skipTake([true, false, true], 1n, 1n), 1n);
-assert.equal(Collections.skipTake([true, false, true], 1n, 9n), 2n);
-assert.equal(Collections.skipTake([true, false, true], 9n, 9n), 0n);
+assert.equal(Collections.skipTake([true, false, true], pointer(0), pointer(0)), pointer(0));
+assert.equal(Collections.skipTake([true, false, true], pointer(1), pointer(1)), pointer(1));
+assert.equal(Collections.skipTake([true, false, true], pointer(1), pointer(9)), pointer(2));
+assert.equal(Collections.skipTake([true, false, true], pointer(9), pointer(9)), pointer(0));
 
-assert.equal(Collections.filterCount([]), 0n);
-assert.equal(Collections.filterCount([false, true, false, true]), 2n);
+assert.equal(Collections.filterCount([]), pointer(0));
+assert.equal(Collections.filterCount([false, true, false, true]), pointer(2));
 
-assert.deepEqual(Collections.truncate([true, false], 0n), []);
-assert.deepEqual(Collections.truncate([true, false], 1n), [true]);
-assert.deepEqual(Collections.truncate([true, false], 2n), [true, false]);
-assert.deepEqual(Collections.truncate([true, false], 10n), [true, false]);
+assert.deepEqual(Collections.truncate([true, false], pointer(0)), []);
+assert.deepEqual(Collections.truncate([true, false], pointer(1)), [true]);
+assert.deepEqual(Collections.truncate([true, false], pointer(2)), [true, false]);
+assert.deepEqual(Collections.truncate([true, false], pointer(10)), [true, false]);
 
 assert.deepEqual(
-  Collections.truncate([true, false], (1n << 64n) - 1n),
+  Collections.truncate([true, false], pointerMaximum),
   [true, false],
 );
 
-assert.equal(Collections.length([]), 0n);
-assert.equal(Collections.length([false, true]), 2n);
+assert.equal(Collections.length([]), pointer(0));
+assert.equal(Collections.length([false, true]), pointer(2));
 assert.equal(Collections.empty([]), true);
 assert.equal(Collections.empty([false]), false);
 
@@ -204,13 +211,56 @@ assert.equal(Collections.skippedThenNext([false, true, false]), false);
 assert.equal(Collections.skippedThenNext([true, false]), null);
 
 assert.equal(
-  Collections.skipTake([true, false], (1n << 64n) - 1n, 1n),
-  0n,
+  Collections.skipTake([true, false], pointerMaximum, pointer(1)),
+  pointer(0),
 );
 
-assert.throws(() => Collections.truncate([true], -1n));
+assert.throws(() => Collections.truncate([true], pointer(-1)));
 assert.throws(() => Collections.truncate([true], "1"));
-"#,
+
+// Iterator adapters validate their arguments immediately.
+for (const adapter of [rustTake, rustSkip]) {
+  for (const invalid of [-1n, -1, 1.5, NaN, Infinity, "1"]) {
+    assert.throws(() => adapter([true], invalid));
+  }
+}
+
+// Constructing an adapter must not consume its source.
+let consumed = 0;
+
+function* source() {
+  for (const value of [false, true, false]) {
+    consumed++;
+    yield value;
+  }
+}
+
+const taken = rustTake(source(), 2n);
+assert.equal(consumed, 0);
+assert.deepEqual(taken.next(), { value: false, done: false });
+assert.equal(consumed, 1);
+assert.deepEqual(taken.next(), { value: true, done: false });
+assert.equal(consumed, 2);
+assert.equal(taken.next().done, true);
+assert.equal(consumed, 2);
+
+consumed = 0;
+
+const skipped = rustSkip(source(), 1n);
+assert.equal(consumed, 0);
+assert.deepEqual(skipped.next(), { value: true, done: false });
+assert.equal(consumed, 2);
+assert.deepEqual(skipped.next(), { value: false, done: false });
+assert.equal(consumed, 3);
+assert.equal(skipped.next().done, true);
+
+consumed = 0;
+
+const empty = rustTake(source(), 0n);
+assert.equal(empty.next().done, true);
+assert.equal(consumed, 0);
+"#
+            .replace("__RUST_POINTER_BITS__", &usize::BITS.to_string()),
         ],
     );
 

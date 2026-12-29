@@ -4,6 +4,7 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Component, Path, PathBuf},
+    rc::Rc,
 };
 
 use crate::{generated_path::GeneratedPath, projection::Projection};
@@ -11,7 +12,8 @@ use crate::{generated_path::GeneratedPath, projection::Projection};
 pub(crate) struct GeneratedDirectory {
     root: PathBuf,
     projections: Vec<Projection>,
-    dependencies: Vec<GeneratedDirectory>,
+    validation_projections: Vec<Projection>,
+    dependencies: Vec<Rc<GeneratedDirectory>>,
     allowed_path: fn(&Path) -> bool,
 }
 
@@ -21,37 +23,58 @@ impl GeneratedDirectory {
     pub(crate) fn new(
         root: impl Into<PathBuf>,
         projections: Vec<Projection>,
-        dependencies: Vec<GeneratedDirectory>,
+        validation_projections: Vec<Projection>,
+        dependencies: Vec<Rc<GeneratedDirectory>>,
         allowed_path: fn(&Path) -> bool,
     ) -> Self {
         Self {
             root: root.into(),
             projections,
+            validation_projections,
             dependencies,
             allowed_path,
         }
     }
 
-    pub(crate) fn generate(
+    pub(crate) fn prepare(
         &self,
         validate: impl FnOnce(&Path, bool) -> Result<(), Box<dyn Error>>,
+    ) -> Result<Vec<Projection>, Box<dyn Error>> {
+        self.validate_destination()?;
+
+        let projections = self.compile_projections(validate)?;
+        let previous = self.previous_files()?;
+        let expected = Self::expected_files_for(&projections);
+
+        self.validate_paths(&previous, &expected, &projections)?;
+
+        Ok(projections)
+    }
+
+    pub(crate) fn write_prepared(
+        &self,
+        projections: Vec<Projection>,
     ) -> Result<(), Box<dyn Error>> {
         let previous = self.previous_files()?;
-        let expected = self.expected_files();
+        let expected = Self::expected_files_for(&projections);
 
-        self.validate_paths(&previous, &expected)?;
+        self.validate_paths(&previous, &expected, &projections)?;
 
         fs::create_dir_all(&self.root)?;
 
-        self.validate_projections(validate)?;
+        self.validate_paths(&previous, &expected, &projections)?;
 
-        self.validate_paths(&previous, &expected)?;
+        // Keep ownership of both existing and planned projections until
+        // generation completes, so an interrupted generation can be retried.
+        let pending = previous.union(&expected).cloned().collect::<BTreeSet<_>>();
+
+        self.write_manifest(&Self::render_manifest(&pending))?;
 
         let mut written = 0usize;
         let mut unchanged = 0usize;
         let mut removed = 0usize;
 
-        for projection in &self.projections {
+        for projection in &projections {
             if projection.synchronized(&self.root) {
                 unchanged += 1;
             } else {
@@ -69,15 +92,9 @@ impl GeneratedDirectory {
             }
         }
 
-        let manifest = self.manifest_content();
+        self.write_manifest(&Self::render_manifest(&expected))?;
 
-        let manifest_path = self.root.join(Self::MANIFEST);
-
-        if fs::read_to_string(&manifest_path).ok().as_deref() != Some(&manifest) {
-            fs::write(manifest_path, manifest)?;
-        }
-
-        println!(
+        eprintln!(
             "language-transpiler: {} written, {} unchanged, {} removed.",
             written, unchanged, removed,
         );
@@ -85,15 +102,21 @@ impl GeneratedDirectory {
         Ok(())
     }
 
-    pub(crate) fn check(&self) -> Result<(), Box<dyn Error>> {
-        let previous = self.previous_files()?;
-        let expected = self.expected_files();
+    pub(crate) fn check(
+        &self,
+        validate: impl FnOnce(&Path, bool) -> Result<(), Box<dyn Error>>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.validate_destination()?;
 
-        self.validate_paths(&previous, &expected)?;
+        let projections = self.compile_projections(validate)?;
+        let previous = self.previous_files()?;
+        let expected = Self::expected_files_for(&projections);
+
+        self.validate_paths(&previous, &expected, &projections)?;
 
         let mut differences = BTreeSet::new();
 
-        for projection in &self.projections {
+        for projection in &projections {
             if !projection.synchronized(&self.root) {
                 differences.insert(projection.relative_path().manifest_entry());
             }
@@ -107,12 +130,14 @@ impl GeneratedDirectory {
 
         let manifest_path = self.root.join(Self::MANIFEST);
 
-        if fs::read_to_string(&manifest_path).ok().as_deref() != Some(&self.manifest_content()) {
+        if fs::read_to_string(&manifest_path).ok().as_deref()
+            != Some(&Self::render_manifest(&expected))
+        {
             differences.insert(Self::MANIFEST.to_owned());
         }
 
         if differences.is_empty() {
-            println!("language-transpiler: generated output is synchronized.");
+            eprintln!("language-transpiler: generated output is synchronized.");
             return Ok(());
         }
 
@@ -127,38 +152,57 @@ impl GeneratedDirectory {
         .into())
     }
 
-    fn validate_projections(
+    pub(crate) fn projections(&self) -> &[Projection] {
+        &self.projections
+    }
+
+    fn compile_projections(
         &self,
         validate: impl FnOnce(&Path, bool) -> Result<(), Box<dyn Error>>,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<Vec<Projection>, Box<dyn Error>> {
         let directory = self.create_validation_directory()?;
 
-        let validation = (|| -> Result<(), Box<dyn Error>> {
-            if self.dependencies.is_empty() {
-                for projection in &self.projections {
-                    projection.write(&directory)?;
-                }
+        let validation = (|| -> Result<Vec<Projection>, Box<dyn Error>> {
+            let staged = if self.dependencies.is_empty() {
+                self.stage_projections(&directory)?;
 
-                validate(&directory, false)
+                validate(&directory, false)?;
+
+                directory.clone()
             } else {
                 let mut common = self.root.normalized()?;
 
                 self.common_root(&mut common)?;
 
                 let projects = directory.join("projects");
+                let mut staged_directories = BTreeSet::new();
 
-                let staged = self.stage(&projects, &common)?;
+                let staged = self.stage(&projects, &common, &mut staged_directories)?;
 
-                validate(&staged, true)
+                validate(&staged, true)?;
+
+                staged
+            };
+
+            let mut projections = self.projections.clone();
+
+            Self::collect_compiled_files(&staged, &staged.join("dist"), &mut projections)?;
+
+            if projections.len() == self.projections.len() {
+                return Err("TypeScript compilation produced no distributable files".into());
             }
+
+            projections.sort_by(|left, right| left.relative_path().cmp(right.relative_path()));
+
+            Ok(projections)
         })();
 
         let cleanup = fs::remove_dir_all(&directory);
 
         match (validation, cleanup) {
-            (Ok(()), Ok(())) => Ok(()),
+            (Ok(projections), Ok(())) => Ok(projections),
             (Err(error), Ok(())) => Err(error),
-            (Ok(()), Err(error)) => Err(format!(
+            (Ok(_), Err(error)) => Err(format!(
                 "cannot remove validation directory {}: {error}",
                 directory.display(),
             )
@@ -169,6 +213,52 @@ impl GeneratedDirectory {
             )
             .into()),
         }
+    }
+
+    fn collect_compiled_files(
+        root: &Path,
+        directory: &Path,
+        projections: &mut Vec<Projection>,
+    ) -> Result<(), Box<dyn Error>> {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+
+            if kind.is_symlink() {
+                return Err(format!(
+                    "unexpected symbolic link in compiler output: {}",
+                    path.display(),
+                )
+                .into());
+            }
+
+            if kind.is_dir() {
+                Self::collect_compiled_files(root, &path, projections)?;
+                continue;
+            }
+
+            if !kind.is_file() {
+                return Err(format!("unexpected compiler output: {}", path.display(),).into());
+            }
+
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "tsbuildinfo")
+                || path.file_name().is_some_and(|name| name == ".tsbuildinfo")
+            {
+                continue;
+            }
+
+            let relative = path.strip_prefix(root)?;
+
+            projections.push(Projection::new(
+                relative.to_path_buf(),
+                fs::read_to_string(&path)?,
+            ));
+        }
+
+        Ok(())
     }
 
     fn common_root(&self, common: &mut PathBuf) -> Result<(), Box<dyn Error>> {
@@ -187,28 +277,70 @@ impl GeneratedDirectory {
         Ok(())
     }
 
-    fn stage(&self, directory: &Path, common: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    fn stage(
+        &self,
+        directory: &Path,
+        common: &Path,
+        staged: &mut BTreeSet<PathBuf>,
+    ) -> Result<PathBuf, Box<dyn Error>> {
         let root = self.root.normalized()?;
         let target = directory.join(root.strip_prefix(common)?);
+
+        if staged.contains(&root) {
+            return Ok(target);
+        }
 
         fs::create_dir_all(&target)?;
 
         for dependency in &self.dependencies {
-            dependency.stage(directory, common)?;
+            dependency.stage(directory, common, staged)?;
         }
 
-        for projection in &self.projections {
-            projection.write(&target)?;
-        }
+        self.stage_projections(&target)?;
+
+        staged.insert(root);
 
         Ok(target)
+    }
+
+    pub(crate) fn dependencies(&self) -> &[Rc<GeneratedDirectory>] {
+        &self.dependencies
+    }
+
+    fn stage_projections(&self, target: &Path) -> Result<(), Box<dyn Error>> {
+        for projection in &self.projections {
+            if !self
+                .validation_projections
+                .iter()
+                .any(|replacement| replacement.relative_path() == projection.relative_path())
+            {
+                projection.write(target)?;
+            }
+        }
+
+        for projection in &self.validation_projections {
+            projection.write(target)?;
+        }
+
+        Ok(())
     }
 
     fn create_validation_directory(&self) -> Result<PathBuf, Box<dyn Error>> {
         let process_id = std::process::id();
 
+        let mut parent = self
+            .root
+            .parent()
+            .ok_or("generated directory has no parent")?;
+
+        while !parent.is_dir() {
+            parent = parent
+                .parent()
+                .ok_or("cannot locate validation directory parent")?;
+        }
+
         for index in 0..1024 {
-            let directory = self.root.join(format!(
+            let directory = parent.join(format!(
                 ".language-transpiler-validation-{process_id}-{index}"
             ));
 
@@ -223,7 +355,11 @@ impl GeneratedDirectory {
     }
 
     fn expected_files(&self) -> BTreeSet<String> {
-        self.projections
+        Self::expected_files_for(&self.projections)
+    }
+
+    fn expected_files_for(projections: &[Projection]) -> BTreeSet<String> {
+        projections
             .iter()
             .map(|projection| projection.relative_path().manifest_entry())
             .collect()
@@ -265,15 +401,38 @@ impl GeneratedDirectory {
         &self,
         previous: &BTreeSet<String>,
         expected: &BTreeSet<String>,
+        projections: &[Projection],
     ) -> Result<(), Box<dyn Error>> {
         self.validate_path(Path::new(Self::MANIFEST))?;
 
-        if expected.len() != self.projections.len() {
+        if expected.len() != projections.len() {
             return Err("duplicate generated projection paths".into());
         }
 
+        let mut portable_paths = BTreeSet::new();
+
         for path in previous.union(expected) {
             self.validate_generated_path(Path::new(path))?;
+
+            if !portable_paths.insert(path.to_lowercase()) {
+                return Err(format!("conflicting generated path: {path}").into());
+            }
+        }
+
+        for projection in projections {
+            let path = projection.relative_path();
+            let entry = path.manifest_entry();
+
+            if !previous.contains(&entry)
+                && self.root.join(path).exists()
+                && !projection.synchronized(&self.root)
+            {
+                return Err(format!(
+                    "refusing to overwrite unmanaged file: {}",
+                    self.root.join(path).display(),
+                )
+                .into());
+            }
         }
 
         Ok(())
@@ -286,8 +445,52 @@ impl GeneratedDirectory {
             component.is_empty()
                 || component == "."
                 || component == ".."
-                || component.contains(':')
-                || component.chars().any(char::is_control)
+                || component.ends_with(['.', ' '])
+                || component.chars().any(|character| {
+                    character.is_control()
+                        || matches!(character, ':' | '<' | '>' | '"' | '|' | '?' | '*')
+                })
+                || {
+                    let stem = component
+                        .split('.')
+                        .next()
+                        .unwrap_or_default()
+                        .to_ascii_uppercase();
+
+                    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+                        || stem.strip_prefix("COM").is_some_and(|suffix| {
+                            matches!(
+                                suffix,
+                                "1" | "2"
+                                    | "3"
+                                    | "4"
+                                    | "5"
+                                    | "6"
+                                    | "7"
+                                    | "8"
+                                    | "9"
+                                    | "¹"
+                                    | "²"
+                                    | "³"
+                            )
+                        })
+                        || stem.strip_prefix("LPT").is_some_and(|suffix| {
+                            matches!(
+                                suffix,
+                                "1" | "2"
+                                    | "3"
+                                    | "4"
+                                    | "5"
+                                    | "6"
+                                    | "7"
+                                    | "8"
+                                    | "9"
+                                    | "¹"
+                                    | "²"
+                                    | "³"
+                            )
+                        })
+                }
         }) {
             return Err(format!("invalid generated path: {entry}").into());
         }
@@ -308,9 +511,9 @@ impl GeneratedDirectory {
             return Err(format!("unsafe generated path: {}", path.display()).into());
         }
 
-        let mut current = self.root.clone();
+        self.root.validate_directory_ancestors()?;
 
-        current.validate_generated_entry(true)?;
+        let mut current = self.root.clone();
 
         let mut components = path.components().peekable();
 
@@ -323,13 +526,29 @@ impl GeneratedDirectory {
         Ok(())
     }
 
-    fn manifest_content(&self) -> String {
-        let files = self.expected_files();
-
+    fn render_manifest(files: &BTreeSet<String>) -> String {
         if files.is_empty() {
             String::new()
         } else {
-            format!("{}\n", files.into_iter().collect::<Vec<_>>().join("\n"))
+            format!("{}\n", files.iter().cloned().collect::<Vec<_>>().join("\n"))
         }
+    }
+
+    fn write_manifest(&self, content: &str) -> Result<(), Box<dyn Error>> {
+        let path = self.root.join(Self::MANIFEST);
+
+        if fs::read_to_string(&path).ok().as_deref() != Some(content) {
+            Projection::replace_file(&path, content)?;
+        }
+
+        Ok(())
+    }
+
+    pub(crate) fn validate_destination(&self) -> Result<(), Box<dyn Error>> {
+        self.validate_paths(
+            &self.previous_files()?,
+            &self.expected_files(),
+            &self.projections,
+        )
     }
 }

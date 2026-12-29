@@ -1,8 +1,6 @@
-use std::{error::Error, fs, path::Path};
-
 use syn::Item;
 
-use crate::ecosystem_rust::{RustReachability, RustSourceDirectory};
+use crate::ecosystem_rust::{RustReachability, RustSyntax};
 
 pub(crate) struct RustProgram {
     items: Vec<Item>,
@@ -10,28 +8,19 @@ pub(crate) struct RustProgram {
 }
 
 impl RustProgram {
-    pub(crate) fn parse(crate_root: &Path) -> Result<Self, Box<dyn Error>> {
-        let source_root = crate_root.join("src");
-
-        let paths = RustSourceDirectory::new(source_root).rust_files()?;
-
+    pub(crate) fn from_syntax(syntax: RustSyntax) -> Self {
         let mut items = Vec::new();
 
-        for path in paths {
-            let source = fs::read_to_string(&path)?;
-
-            let file = syn::parse_file(&source)
-                .map_err(|error| format!("cannot parse {}: {error}", path.display(),))?;
-
+        for file in syntax.into_files() {
             file.items.flatten_into(&mut items);
         }
 
         let reachability = RustReachability::analyse(&items);
 
-        Ok(Self {
+        Self {
             items,
             reachability,
-        })
+        }
     }
 
     pub(crate) fn items(&self) -> &[Item] {

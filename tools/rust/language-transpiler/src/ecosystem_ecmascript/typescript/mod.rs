@@ -4,8 +4,8 @@ mod package;
 
 pub(crate) use for_typescript::{
     CompilerTypes, ExecutableGeneration, NodeWebSocketDeclarations, NodeWebSocketTypes,
-    PackageLinking, SocketAddress, SocketReader, TcpListener, TcpTypes, TypeChecker,
-    TypeDeclarationsPackage, TypeScriptValidator, WebSocketHandshake, WebSocketTransport,
+    SocketAddress, SocketReader, TcpListener, TcpTypes, TypeChecker, TypeDeclarationsPackage,
+    TypeScriptValidator, WebSocketHandshake, WebSocketTransport,
 };
 pub(crate) use language::{
     IndexFile, TypeScriptFile, TypeScriptGenerics, TypeScriptIdentifiers, TypeScriptImport,

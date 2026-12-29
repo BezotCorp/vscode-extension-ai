@@ -8,6 +8,8 @@ use std::{
 pub(crate) trait GeneratedPath {
     fn normalized(&self) -> Result<PathBuf, Box<dyn Error>>;
 
+    fn validate_directory_ancestors(&self) -> Result<(), Box<dyn Error>>;
+
     fn relative_path_to(&self, destination: &Path) -> Result<String, Box<dyn Error>>;
 
     fn manifest_entry(&self) -> String;
@@ -36,6 +38,32 @@ impl GeneratedPath for Path {
         }
 
         Ok(normalized)
+    }
+
+    fn validate_directory_ancestors(&self) -> Result<(), Box<dyn Error>> {
+        let absolute = std::path::absolute(self)?;
+        let mut current = PathBuf::new();
+
+        for component in absolute.components() {
+            match component {
+                Component::CurDir => {}
+
+                Component::ParentDir => {
+                    if !current.pop() {
+                        return Err("invalid generated directory ancestor".into());
+                    }
+                }
+
+                Component::Prefix(prefix) => current.push(prefix.as_os_str()),
+
+                component => {
+                    current.push(component.as_os_str());
+                    current.validate_generated_entry(true)?;
+                }
+            }
+        }
+
+        Ok(())
     }
 
     fn relative_path_to(&self, destination: &Path) -> Result<String, Box<dyn Error>> {

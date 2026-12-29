@@ -176,15 +176,13 @@ impl<D: Ord> TypeScriptType<D> {
     }
 
     pub(crate) fn replace_named_type(&mut self, from: &str, to: &str) {
-        if !self.named_types.remove(from) {
+        if from == to || !self.named_types.remove(from) {
             return;
         }
 
         self.expression = self.expression.replace_identifier(from, to);
 
-        if from != to {
-            self.named_types.insert(to.to_owned());
-        }
+        self.named_types.insert(to.to_owned());
     }
 
     fn combine(expression: String, values: Vec<Self>) -> Self {

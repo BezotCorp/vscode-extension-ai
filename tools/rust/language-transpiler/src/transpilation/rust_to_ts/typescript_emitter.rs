@@ -4,7 +4,7 @@ use std::{
     path::PathBuf,
 };
 
-use syn::{Fields, Visibility};
+use syn::{Fields, Item, Visibility};
 
 use crate::{
     ecosystem_ecmascript::{
@@ -16,17 +16,20 @@ use crate::{
     transpilation::TypeTranspiler,
 };
 
-pub(crate) struct TypeScriptEmitter {
+pub(crate) struct TypeScriptEmitter<'a> {
+    semantic_items: &'a [Item],
     known_types: BTreeMap<String, String>,
     environment: Option<JsEnvironment>,
 }
 
-impl TypeScriptEmitter {
+impl<'a> TypeScriptEmitter<'a> {
     pub(crate) fn new(
+        semantic_items: &'a [Item],
         known_types: BTreeMap<String, String>,
         environment: Option<JsEnvironment>,
     ) -> Self {
         Self {
+            semantic_items,
             known_types,
             environment,
         }
@@ -49,10 +52,13 @@ impl TypeScriptEmitter {
                 self.emit_enum(item, &generic_parameters, context)?
             }
 
-            RustDeclaration::Alias { item, context, .. } => {
-                TypeTranspiler::new(&generic_parameters, context, self.environment)
-                    .transpile(&item.ty)?
-            }
+            RustDeclaration::Alias { item, context, .. } => TypeTranspiler::new(
+                self.semantic_items,
+                &generic_parameters,
+                context,
+                self.environment,
+            )
+            .transpile(&item.ty)?,
         };
 
         generated.remove_named_type(&name);
@@ -103,19 +109,42 @@ impl TypeScriptEmitter {
             .into());
         }
 
+        let serialized = SerdeAttributes::has_serialized_representation(&item.attrs);
+
         match &item.fields {
+            Fields::Unit if serialized => Ok(TypeScriptType::raw("null")),
+
             Fields::Unit => Ok(TypeScriptType::raw("object")),
 
             Fields::Unnamed(fields) => {
                 let values = fields
                     .unnamed
                     .iter()
-                    .filter(|field| matches!(field.vis, Visibility::Public(_)))
+                    .filter(|field| serialized || matches!(field.vis, Visibility::Public(_)))
                     .map(|field| {
-                        TypeTranspiler::new(generic_parameters, context, self.environment)
-                            .transpile(&field.ty)
+                        if field
+                            .attrs
+                            .iter()
+                            .any(|attribute| attribute.path().is_ident("serde"))
+                        {
+                            return Err(
+                                "serde tuple field attributes require an explicit mapping".into()
+                            );
+                        }
+
+                        TypeTranspiler::new(
+                            self.semantic_items,
+                            generic_parameters,
+                            context,
+                            self.environment,
+                        )
+                        .transpile(&field.ty)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+
+                if serialized && fields.unnamed.len() != 1 {
+                    return Ok(TypeScriptType::tuple(values));
+                }
 
                 match values.len() {
                     0 => Ok(TypeScriptType::raw("object")),
@@ -131,7 +160,7 @@ impl TypeScriptEmitter {
                 attributes.rename_all(),
                 generic_parameters,
                 context,
-                true,
+                !serialized,
             ),
         }
     }
@@ -150,7 +179,12 @@ impl TypeScriptEmitter {
             );
         }
 
+        if attributes.tag().is_some() && attributes.tag() == attributes.content() {
+            return Err("serde tag and content must have different names".into());
+        }
+
         let mut variants = Vec::new();
+        let mut variant_names = BTreeSet::new();
 
         for variant in &item.variants {
             let variant_attributes = SerdeAttributes::parse(&variant.attrs)?;
@@ -160,7 +194,41 @@ impl TypeScriptEmitter {
             }
 
             let variant_name = variant_attributes
-                .serialized_name(&variant.ident.to_string(), attributes.rename_all())?;
+                .serialized_variant_name(&variant.ident.to_string(), attributes.rename_all())?;
+
+            if !attributes.untagged() && !variant_names.insert(variant_name.clone()) {
+                return Err(format!("duplicate serialized enum variant: {variant_name}",).into());
+            }
+
+            if attributes.content().is_none()
+                && let Some(tag) = attributes.tag()
+                && let Fields::Named(fields) = &variant.fields
+            {
+                for field in &fields.named {
+                    let field_attributes = SerdeAttributes::parse(&field.attrs)?;
+
+                    if field_attributes.skipped() {
+                        continue;
+                    }
+
+                    let name = field_attributes.serialized_field_name(
+                        &field
+                            .ident
+                            .as_ref()
+                            .ok_or("missing field identifier")?
+                            .to_string(),
+                        variant_attributes
+                            .rename_all()
+                            .or(attributes.rename_all_fields()),
+                    )?;
+
+                    if name == tag {
+                        return Err(
+                            format!("serialized field conflicts with enum tag: {tag}").into()
+                        );
+                    }
+                }
+            }
 
             let payload = self.emit_variant_payload(
                 &variant.fields,
@@ -202,10 +270,10 @@ impl TypeScriptEmitter {
                         ),
 
                         Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
-                            TypeScriptType::intersection(
-                                TypeScriptType::object(vec![tag_field]),
-                                payload,
-                            )
+                            return Err(
+                                "internally tagged newtype variants require object payload analysis"
+                                    .into(),
+                            );
                         }
 
                         Fields::Unnamed(_) => {
@@ -263,8 +331,23 @@ impl TypeScriptEmitter {
                     .unnamed
                     .iter()
                     .map(|field| {
-                        TypeTranspiler::new(generic_parameters, context, self.environment)
-                            .transpile(&field.ty)
+                        if field
+                            .attrs
+                            .iter()
+                            .any(|attribute| attribute.path().is_ident("serde"))
+                        {
+                            return Err(
+                                "serde tuple field attributes require an explicit mapping".into()
+                            );
+                        }
+
+                        TypeTranspiler::new(
+                            self.semantic_items,
+                            generic_parameters,
+                            context,
+                            self.environment,
+                        )
+                        .transpile(&field.ty)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
@@ -277,15 +360,16 @@ impl TypeScriptEmitter {
         }
     }
 
-    fn emit_named_fields<'a>(
+    fn emit_named_fields<'field>(
         &self,
-        fields: impl Iterator<Item = &'a syn::Field>,
+        fields: impl Iterator<Item = &'field syn::Field>,
         rename_all: Option<&str>,
         generic_parameters: &[String],
         context: &RustSourceContext,
         public_only: bool,
     ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let mut generated_fields = Vec::new();
+        let mut serialized_names = BTreeSet::new();
 
         for field in fields {
             if public_only && !matches!(field.vis, Visibility::Public(_)) {
@@ -308,10 +392,19 @@ impl TypeScriptEmitter {
                 .ok_or("named Rust field has no identifier")?
                 .to_string();
 
-            let serialized_name = field_attributes.serialized_name(&rust_name, rename_all)?;
+            let serialized_name = field_attributes.serialized_field_name(&rust_name, rename_all)?;
 
-            let generated = TypeTranspiler::new(generic_parameters, context, self.environment)
-                .transpile(&field.ty)?;
+            if !serialized_names.insert(serialized_name.clone()) {
+                return Err(format!("duplicate serialized field: {serialized_name}").into());
+            }
+
+            let generated = TypeTranspiler::new(
+                self.semantic_items,
+                generic_parameters,
+                context,
+                self.environment,
+            )
+            .transpile(&field.ty)?;
 
             generated_fields.push((str::typescript_property_name(&serialized_name), generated));
         }

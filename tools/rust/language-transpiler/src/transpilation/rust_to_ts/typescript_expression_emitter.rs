@@ -8,19 +8,25 @@ use syn::{BinOp, Expr, ExprLit, Lit, Member, Pat, Stmt, UnOp, parse::Parser};
 use crate::{
     ecosystem_rust::{RustExpressionTypes, RustIdentifier, RustInteger, SynTypeReading},
     language_mappings::{RustName, RustTypeTranspiledIntoTs, TypeScriptIntegerBounds},
-    transpilation::{LiteralExpression, SemanticItems},
+    transpilation::{LiteralExpression, SemanticItems, TypeTranspiler},
 };
 
 pub(crate) struct TypeScriptExpressionEmitter<'a> {
     owner: Option<String>,
     temporary_index: usize,
     expression_types: RustExpressionTypes<'a>,
+    type_transpiler: &'a TypeTranspiler<'a>,
     identifiers: TypeScriptIdentifiers,
     numeric_types: BTreeSet<RustTypeTranspiledIntoTs>,
 }
 
 impl<'a> TypeScriptExpressionEmitter<'a> {
-    pub(crate) fn new(owner: String, items: &'a [syn::Item], signature: &syn::Signature) -> Self {
+    pub(crate) fn new(
+        owner: String,
+        items: &'a [syn::Item],
+        signature: &syn::Signature,
+        type_transpiler: &'a TypeTranspiler<'a>,
+    ) -> Self {
         let mut identifiers = TypeScriptIdentifiers::default();
 
         for input in &signature.inputs {
@@ -34,6 +40,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         Self {
             expression_types: RustExpressionTypes::new(items, owner.clone(), signature),
+            type_transpiler,
             identifiers,
             owner: Some(owner),
             temporary_index: 0,
@@ -321,6 +328,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Some requires one argument".into());
                         }
 
+                        if let Some(payload) = self.expression_types.infer(&call.args[0]) {
+                            self.type_transpiler.validate_option_payload(&payload)?;
+                        }
+
                         Ok(arguments[0].clone())
                     }
 
@@ -348,6 +359,12 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 let receiver_type = self.expression_types.infer(&call.receiver);
 
                 let receiver_kind = receiver_type.as_ref().and_then(syn::Type::type_name);
+
+                self.validate_collection_option(
+                    receiver_type.as_ref(),
+                    receiver_kind.as_deref(),
+                    &call.method.to_string(),
+                )?;
 
                 let receiver = self.expression(&call.receiver, indent)?;
 
@@ -1731,6 +1748,41 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             )
             .into()),
         }
+    }
+
+    fn validate_collection_option(
+        &self,
+        receiver_type: Option<&syn::Type>,
+        receiver_kind: Option<&str>,
+        method: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        let argument_index = match (receiver_kind, method) {
+            (Some("Vec"), "get" | "first" | "last" | "pop")
+            | (Some("RustIterator"), "next" | "find") => 0,
+
+            (Some("HashMap" | "BTreeMap"), "get" | "insert" | "remove") => 1,
+
+            _ => return Ok(()),
+        };
+
+        let payload = receiver_type
+            .and_then(|ty| ty.type_argument(argument_index))
+            .ok_or_else(|| {
+                format!(
+                    "cannot resolve Option payload for {}::{method}",
+                    receiver_kind.unwrap_or("collection"),
+                )
+            })?;
+
+        self.type_transpiler
+            .validate_option_payload(&payload)
+            .map_err(|error| {
+                format!(
+                    "{}::{method}: {error}",
+                    receiver_kind.unwrap_or("collection"),
+                )
+                .into()
+            })
     }
 
     fn temporary(&mut self, prefix: &str) -> String {

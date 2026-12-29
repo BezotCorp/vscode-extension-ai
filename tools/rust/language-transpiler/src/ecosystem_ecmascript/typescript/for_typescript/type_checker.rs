@@ -22,7 +22,10 @@ impl TypeChecker {
     pub(crate) fn check(self, validator: &TypeScriptValidator) -> Result<(), Box<dyn Error>> {
         match self {
             Self::Tsc => validator.check_with_tsc(),
-            Self::Deno => validator.check_with_deno(),
+            Self::Deno => {
+                validator.check_with_deno()?;
+                validator.check_with_tsc()
+            }
         }
     }
 }

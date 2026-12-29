@@ -81,7 +81,11 @@ impl Arithmetic {
         &[
             "--input-type=module",
             "--eval",
-            r#"
+            &r#"
+const pointerBits = __RUST_POINTER_BITS__;
+const pointer = (value) => pointerBits <= 32
+  ? Number(value)
+  : BigInt(value);
 import assert from 'node:assert/strict';
 import { Arithmetic } from './dist/index.js';
 
@@ -116,10 +120,10 @@ assert.equal(Arithmetic.divideWide(signedMinimum, -1n), null);
 assert.equal(Arithmetic.divideWide(signedMinimum, 1n), signedMinimum);
 assert.equal(Arithmetic.divideWide(1n, 0n), null);
 
-const pointerMaximum = (1n << 64n) - 1n;
+const pointerMaximum = pointer((1n << BigInt(pointerBits)) - 1n);
 
-assert.equal(Arithmetic.addPointer(pointerMaximum, 0n), pointerMaximum);
-assert.equal(Arithmetic.addPointer(pointerMaximum, 1n), null);
+assert.equal(Arithmetic.addPointer(pointerMaximum, pointer(0)), pointerMaximum);
+assert.equal(Arithmetic.addPointer(pointerMaximum, pointer(1)), null);
 
 // Invalid JavaScript arguments must not be interpreted
 // as valid Rust operands.
@@ -150,8 +154,14 @@ assert.equal(Arithmetic.absoluteWide(-(1n << 127n)), 1n << 127n);
 assert.equal(Arithmetic.absoluteWide(-1n), 1n);
 assert.throws(() => Arithmetic.absoluteWide(1));
 
-assert.equal(Arithmetic.absolutePointer(-(1n << 63n)), 1n << 63n);
-"#,
+const pointerSignBit = 1n << BigInt(pointerBits - 1);
+
+assert.equal(
+  Arithmetic.absolutePointer(pointer(-pointerSignBit)),
+  pointer(pointerSignBit),
+);
+"#
+            .replace("__RUST_POINTER_BITS__", &usize::BITS.to_string()),
         ],
     );
 

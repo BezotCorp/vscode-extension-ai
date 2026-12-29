@@ -3,7 +3,7 @@ mod common;
 use crate::common::TestEnvironment;
 
 #[test]
-fn preserves_existing_typescript_package_version() {
+fn restores_the_cargo_package_version() {
     let environment = TestEnvironment::prepare(&["rust", "cargo", "library"]);
 
     environment.configure(&[(".", "generated")]);
@@ -12,12 +12,16 @@ fn preserves_existing_typescript_package_version() {
     let mut package: serde_json::Value =
         serde_json::from_str(&environment.read("generated/package.json")).unwrap();
 
-    package["version"] = serde_json::json!("2.4.7");
+    let expected_version = package["version"].clone();
+
+    package["version"] = serde_json::json!("99.99.99");
 
     environment.write(
         "generated/package.json",
         &serde_json::to_string_pretty(&package).unwrap(),
     );
+
+    TestEnvironment::assert_failure(&environment.execute("check"));
 
     environment.generate();
     environment.check();
@@ -25,5 +29,5 @@ fn preserves_existing_typescript_package_version() {
     let generated: serde_json::Value =
         serde_json::from_str(&environment.read("generated/package.json")).unwrap();
 
-    assert_eq!(generated["version"], "2.4.7");
+    assert_eq!(generated["version"], expected_version);
 }

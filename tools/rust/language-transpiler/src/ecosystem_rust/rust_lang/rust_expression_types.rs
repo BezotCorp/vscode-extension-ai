@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use syn::{
     Expr, Fields, FnArg, GenericArgument, ImplItem, Item, Member, Pat, ReturnType, Signature, Type,
@@ -176,6 +176,58 @@ impl<'a> RustExpressionTypes<'a> {
     }
 
     pub(crate) fn infer(&self, expression: &Expr) -> Option<Type> {
+        let inferred = self.infer_expression(expression)?;
+
+        self.resolve_alias(&inferred, &mut BTreeSet::new())
+    }
+
+    fn resolve_alias(&self, ty: &Type, active: &mut BTreeSet<String>) -> Option<Type> {
+        match ty {
+            Type::Paren(parenthesized) => self.resolve_alias(&parenthesized.elem, active),
+
+            Type::Group(group) => self.resolve_alias(&group.elem, active),
+
+            Type::Reference(reference) => {
+                let mut reference = reference.clone();
+
+                reference.elem = Box::new(self.resolve_alias(&reference.elem, active)?);
+
+                Some(Type::Reference(reference))
+            }
+
+            Type::Path(path) if path.qself.is_none() => {
+                let name = path.path.segments.last()?.ident.to_string();
+
+                let alias = self.items.iter().find_map(|item| match item {
+                    Item::Type(alias) if alias.ident == name.as_str() => Some(alias),
+
+                    _ => None,
+                });
+
+                let Some(alias) = alias else {
+                    return Some(ty.clone());
+                };
+
+                if !alias.generics.params.is_empty() {
+                    return Some(ty.clone());
+                }
+
+                if !active.insert(name.clone()) {
+                    return None;
+                }
+
+                let resolved = self.resolve_alias(&alias.ty, active);
+
+                active.remove(&name);
+
+                resolved
+            }
+
+            _ => Some(ty.clone()),
+        }
+    }
+
+    fn infer_expression(&self, expression: &Expr) -> Option<Type> {
         match expression {
             Expr::Path(path) => {
                 let segment = path.path.segments.last()?;

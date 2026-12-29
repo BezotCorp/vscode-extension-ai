@@ -1,41 +1,87 @@
-use std::{error::Error, fs, path::Path};
+use std::{error::Error, path::Path};
 
-use serde::Deserialize;
+use crate::{generated_path::GeneratedPath, transpilation::CrateConfiguration};
 
-use crate::transpilation::CrateConfiguration;
-
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 pub(crate) struct Config {
     crates: Vec<CrateConfiguration>,
 }
 
 impl Config {
-    pub(crate) fn load(path: &Path) -> Result<Self, Box<dyn Error>> {
-        let content = fs::read_to_string(path).map_err(|error| {
-            format!(
-                "cannot read language-transpiler config {}: {error}",
-                path.display()
-            )
-        })?;
-
-        let mut config: Self = serde_json::from_str(&content).map_err(|error| {
-            format!(
-                "cannot parse language-transpiler config {}: {error}",
-                path.display()
-            )
-        })?;
-
-        if config.crates.is_empty() {
-            return Err("language-transpiler config contains no crates".into());
+    pub(crate) fn new(
+        crates: Vec<CrateConfiguration>,
+        directory: &Path,
+    ) -> Result<Self, Box<dyn Error>> {
+        if crates.is_empty() {
+            return Err("language-transpiler config contains no projects".into());
         }
 
-        let directory = path.parent().unwrap_or_else(|| Path::new("."));
+        let mut config = Self { crates };
 
         for crate_configuration in &mut config.crates {
             crate_configuration.resolve_from(directory);
         }
 
+        config.validate_paths()?;
+
         Ok(config)
+    }
+
+    fn validate_paths(&self) -> Result<(), Box<dyn Error>> {
+        let mut sources = Vec::new();
+        let mut outputs = Vec::new();
+
+        for configuration in &self.crates {
+            let source = configuration.source().canonicalize()?;
+
+            configuration.output().validate_directory_ancestors()?;
+
+            let output = configuration.output().normalized()?;
+
+            if sources.contains(&source) {
+                return Err(
+                    format!("duplicate configured Rust source: {}", source.display(),).into(),
+                );
+            }
+
+            sources.push(source);
+            outputs.push(output);
+        }
+
+        for (index, output) in outputs.iter().enumerate() {
+            let portable = output.manifest_entry().to_lowercase();
+
+            for other in &outputs[..index] {
+                let other = other.manifest_entry().to_lowercase();
+
+                if portable == other
+                    || portable.starts_with(&format!("{other}/"))
+                    || other.starts_with(&format!("{portable}/"))
+                {
+                    return Err(format!(
+                        "overlapping generated output directories: {portable} and {other}",
+                    )
+                    .into());
+                }
+            }
+
+            for source in &sources {
+                let source = source.manifest_entry().to_lowercase();
+
+                if portable == source
+                    || portable == format!("{source}/src")
+                    || portable.starts_with(&format!("{source}/src/"))
+                    || source.starts_with(&format!("{portable}/"))
+                {
+                    return Err(format!(
+                        "generated output overlaps Rust source: {portable} and {source}",
+                    )
+                    .into());
+                }
+            }
+        }
+
+        Ok(())
     }
 
     pub(crate) fn crates(&self) -> &[CrateConfiguration] {

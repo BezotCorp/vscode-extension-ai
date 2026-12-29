@@ -117,7 +117,11 @@ impl IntegerCasts {
         &[
             "--input-type=module",
             "--eval",
-            r#"
+            &r#"
+const pointerBits = __RUST_POINTER_BITS__;
+const pointer = (value) => pointerBits <= 32
+  ? Number(value)
+  : BigInt(value);
 import assert from 'node:assert/strict';
 import { IntegerCasts } from './dist/index.js';
 
@@ -211,9 +215,16 @@ assert.ok(Object.is(IntegerCasts.floatToSigned(-0), 0));
 
 assert.equal(IntegerCasts.singleToDouble(Math.fround(0.1)), Math.fround(0.1));
 
-assert.equal(IntegerCasts.integerToPointer(1n << 64n), 0n);
-assert.equal(IntegerCasts.pointerToSigned((1n << 64n) - 1n), -1n);
-"#,
+assert.equal(
+  IntegerCasts.integerToPointer(1n << BigInt(pointerBits)),
+  pointer(0),
+);
+assert.equal(
+  IntegerCasts.pointerToSigned(pointer((1n << BigInt(pointerBits)) - 1n)),
+  pointer(-1),
+);
+"#
+            .replace("__RUST_POINTER_BITS__", &usize::BITS.to_string()),
         ],
     );
 

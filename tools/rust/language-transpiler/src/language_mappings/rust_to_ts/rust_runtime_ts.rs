@@ -72,8 +72,8 @@ impl RustRuntimeTs {
 
     pub(crate) fn content() -> String {
         [
-            r#"import type { U8, Usize } from "./rust_types";
-import { u8, usize } from "./rust_types";
+            r#"import type { U8, Usize } from "./rust_types.js";
+import { u8, usize } from "./rust_types.js";
 "#,
             RustResultTs::RUNTIME,
             RustOptionTs::RUNTIME,

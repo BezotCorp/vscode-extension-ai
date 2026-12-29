@@ -7,8 +7,8 @@ pub(crate) use common_ecmascript::{
 };
 pub(crate) use typescript::{
     CompilerTypes, ExecutableGeneration, IndexFile, NodeWebSocketDeclarations, NodeWebSocketTypes,
-    PackageLinking, SocketAddress, SocketReader, TcpListener, TcpTypes, TypeChecker,
-    TypeDeclarationsPackage, TypeScriptConfig, TypeScriptFile, TypeScriptGenerics,
-    TypeScriptIdentifiers, TypeScriptImport, TypeScriptPackageJson, TypeScriptText, TypeScriptType,
-    TypeScriptValidator, WebSocketHandshake, WebSocketTransport,
+    SocketAddress, SocketReader, TcpListener, TcpTypes, TypeChecker, TypeDeclarationsPackage,
+    TypeScriptConfig, TypeScriptFile, TypeScriptGenerics, TypeScriptIdentifiers, TypeScriptImport,
+    TypeScriptPackageJson, TypeScriptText, TypeScriptType, TypeScriptValidator, WebSocketHandshake,
+    WebSocketTransport,
 };

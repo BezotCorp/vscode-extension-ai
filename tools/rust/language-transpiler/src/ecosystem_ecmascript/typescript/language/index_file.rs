@@ -1,6 +1,6 @@
 use std::{collections::BTreeSet, path::Path};
 
-use crate::ecosystem_ecmascript::TypeScriptFile;
+use crate::ecosystem_ecmascript::{TypeScriptFile, TypeScriptImport};
 
 /* The index.ts of a generated package. */
 pub(crate) struct IndexFile<'a, D> {
@@ -25,12 +25,16 @@ impl<'a, D> IndexFile<'a, D> {
     }
 
     pub(crate) fn re_export_all(&mut self, module: &str) {
-        self.re_exports.push(format!("export * from \"{module}\";"));
+        let module = TypeScriptImport::module_specifier(module);
+
+        self.re_exports.push(format!("export * from {module:?};"));
     }
 
     pub(crate) fn re_export_type(&mut self, name: &str, module: &str) {
+        let module = TypeScriptImport::module_specifier(module);
+
         self.re_exports
-            .push(format!("export type {{ {name} }} from \"{module}\";"));
+            .push(format!("export type {{ {name} }} from {module:?};"));
     }
 
     pub(crate) fn render(&self) -> String {
@@ -47,7 +51,7 @@ impl<'a, D> IndexFile<'a, D> {
         lines.extend(self.re_exports.iter().cloned());
 
         if lines.is_empty() {
-            String::new()
+            "export {};\n".to_owned()
         } else {
             format!("{}\n", lines.join("\n"),)
         }
@@ -60,9 +64,9 @@ impl<'a, D> IndexFile<'a, D> {
             .expect("generated TypeScript filename");
 
         if self.value_exports.contains(type_name) {
-            format!("export {{ {type_name} }} from \"./{stem}\";")
+            format!("export {{ {type_name} }} from \"./{stem}.js\";")
         } else {
-            format!("export type {{ {type_name} }} from \"./{stem}\";")
+            format!("export type {{ {type_name} }} from \"./{stem}.js\";")
         }
     }
 }

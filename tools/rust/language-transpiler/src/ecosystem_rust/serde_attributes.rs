@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use syn::{Attribute, LitStr};
+use syn::{Attribute, LitStr, Path, Token, punctuated::Punctuated};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SerdeAttributes {
@@ -82,7 +82,26 @@ impl SerdeAttributes {
         Ok(result)
     }
 
-    pub(crate) fn serialized_name(
+    pub(crate) fn has_serialized_representation(attributes: &[Attribute]) -> bool {
+        attributes.iter().any(|attribute| {
+            attribute.path().is_ident("serde")
+                || (attribute.path().is_ident("derive")
+                    && attribute
+                        .parse_args_with(Punctuated::<Path, Token![,]>::parse_terminated)
+                        .is_ok_and(|derives| {
+                            derives.iter().any(|derive| {
+                                derive.segments.last().is_some_and(|segment| {
+                                    matches!(
+                                        segment.ident.to_string().as_str(),
+                                        "Serialize" | "Deserialize"
+                                    )
+                                })
+                            })
+                        }))
+        })
+    }
+
+    pub(crate) fn serialized_field_name(
         &self,
         rust_name: &str,
         inherited_rename_all: Option<&str>,
@@ -91,9 +110,28 @@ impl SerdeAttributes {
             return Ok(rename.clone());
         }
 
+        let name = rust_name.strip_prefix("r#").unwrap_or(rust_name);
+
         match inherited_rename_all {
-            Some(rule) => rust_name.renamed(rule),
-            None => Ok(rust_name.to_owned()),
+            Some(rule) => name.renamed_field(rule),
+            None => Ok(name.to_owned()),
+        }
+    }
+
+    pub(crate) fn serialized_variant_name(
+        &self,
+        rust_name: &str,
+        inherited_rename_all: Option<&str>,
+    ) -> Result<String, Box<dyn Error>> {
+        if let Some(rename) = &self.rename {
+            return Ok(rename.clone());
+        }
+
+        let name = rust_name.strip_prefix("r#").unwrap_or(rust_name);
+
+        match inherited_rename_all {
+            Some(rule) => name.renamed_variant(rule),
+            None => Ok(name.to_owned()),
         }
     }
 
@@ -126,45 +164,32 @@ impl SerdeAttributes {
     }
 }
 
-pub(crate) trait SerdeRenaming {
-    fn renamed(&self, rule: &str) -> Result<String, Box<dyn Error>>;
+trait SerdeRenaming {
+    fn renamed_field(&self, rule: &str) -> Result<String, Box<dyn Error>>;
 
-    fn capitalized(&self) -> String;
+    fn renamed_variant(&self, rule: &str) -> Result<String, Box<dyn Error>>;
 
-    fn words(&self) -> Vec<String>;
+    fn lowercase_initial(&self) -> String;
+
+    fn field_pascal_case(&self) -> String;
+
+    fn variant_snake_case(&self) -> String;
 }
 
 impl SerdeRenaming for str {
-    fn renamed(&self, rule: &str) -> Result<String, Box<dyn Error>> {
-        let words = self.words();
-
+    fn renamed_field(&self, rule: &str) -> Result<String, Box<dyn Error>> {
         let renamed = match rule {
-            "lowercase" => words.concat(),
-            "UPPERCASE" => words.concat().to_uppercase(),
+            "lowercase" | "snake_case" => self.to_owned(),
 
-            "PascalCase" => words
-                .iter()
-                .map(|word| word.capitalized())
-                .collect::<String>(),
+            "UPPERCASE" | "SCREAMING_SNAKE_CASE" => self.to_ascii_uppercase(),
 
-            "camelCase" => {
-                let mut iterator = words.iter();
-                let mut output = iterator.next().cloned().unwrap_or_default();
+            "PascalCase" => self.field_pascal_case(),
 
-                for word in iterator {
-                    output.push_str(&word.capitalized());
-                }
+            "camelCase" => self.field_pascal_case().lowercase_initial(),
 
-                output
-            }
+            "kebab-case" => self.replace('_', "-"),
 
-            "snake_case" => words.join("_"),
-
-            "SCREAMING_SNAKE_CASE" => words.join("_").to_uppercase(),
-
-            "kebab-case" => words.join("-"),
-
-            "SCREAMING-KEBAB-CASE" => words.join("-").to_uppercase(),
+            "SCREAMING-KEBAB-CASE" => self.to_ascii_uppercase().replace('_', "-"),
 
             _ => {
                 return Err(format!("unsupported serde rename_all rule: {rule}").into());
@@ -174,57 +199,73 @@ impl SerdeRenaming for str {
         Ok(renamed)
     }
 
-    fn capitalized(&self) -> String {
+    fn renamed_variant(&self, rule: &str) -> Result<String, Box<dyn Error>> {
+        let renamed = match rule {
+            "PascalCase" => self.to_owned(),
+
+            "lowercase" => self.to_ascii_lowercase(),
+
+            "UPPERCASE" => self.to_ascii_uppercase(),
+
+            "camelCase" => self.lowercase_initial(),
+
+            "snake_case" => self.variant_snake_case(),
+
+            "SCREAMING_SNAKE_CASE" => self.variant_snake_case().to_ascii_uppercase(),
+
+            "kebab-case" => self.variant_snake_case().replace('_', "-"),
+
+            "SCREAMING-KEBAB-CASE" => self
+                .variant_snake_case()
+                .to_ascii_uppercase()
+                .replace('_', "-"),
+
+            _ => {
+                return Err(format!("unsupported serde rename_all rule: {rule}").into());
+            }
+        };
+
+        Ok(renamed)
+    }
+
+    fn lowercase_initial(&self) -> String {
         let mut characters = self.chars();
 
         match characters.next() {
-            Some(first) => first.to_uppercase().collect::<String>() + characters.as_str(),
+            Some(first) => first.to_ascii_lowercase().to_string() + characters.as_str(),
             None => String::new(),
         }
     }
 
-    fn words(&self) -> Vec<String> {
-        let characters = self.chars().collect::<Vec<_>>();
-        let mut words = Vec::new();
-        let mut current = String::new();
+    fn field_pascal_case(&self) -> String {
+        let mut output = String::new();
+        let mut capitalize = true;
 
-        for (index, character) in characters.iter().copied().enumerate() {
-            if character == '_' || character == '-' {
-                if !current.is_empty() {
-                    words.push(current.to_lowercase());
-                    current.clear();
-                }
-
-                continue;
+        for character in self.chars() {
+            if character == '_' {
+                capitalize = true;
+            } else if capitalize {
+                output.push(character.to_ascii_uppercase());
+                capitalize = false;
+            } else {
+                output.push(character);
             }
-
-            let previous = index
-                .checked_sub(1)
-                .and_then(|previous| characters.get(previous))
-                .copied();
-
-            let next = characters.get(index + 1).copied();
-
-            let boundary = character.is_uppercase()
-                && !current.is_empty()
-                && (previous
-                    .map(|value| value.is_lowercase() || value.is_numeric())
-                    .unwrap_or(false)
-                    || (previous.map(|value| value.is_uppercase()).unwrap_or(false)
-                        && next.map(|value| value.is_lowercase()).unwrap_or(false)));
-
-            if boundary {
-                words.push(current.to_lowercase());
-                current.clear();
-            }
-
-            current.push(character);
         }
 
-        if !current.is_empty() {
-            words.push(current.to_lowercase());
+        output
+    }
+
+    fn variant_snake_case(&self) -> String {
+        let mut output = String::new();
+
+        for (index, character) in self.char_indices() {
+            if index != 0 && character.is_uppercase() {
+                output.push('_');
+            }
+
+            output.push(character.to_ascii_lowercase());
         }
 
-        words
+        output
     }
 }

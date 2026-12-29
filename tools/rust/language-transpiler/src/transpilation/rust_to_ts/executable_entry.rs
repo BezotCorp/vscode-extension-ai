@@ -6,7 +6,7 @@ use crate::{
     ecosystem_ecmascript::{TypeScriptFile, TypeScriptType},
     ecosystem_rust::SynTypeReading,
     language_mappings::RustTypeTranspiledIntoTs,
-    transpilation::{TypeScriptExpressionEmitter, TypeScriptImports},
+    transpilation::{TypeScriptExpressionEmitter, TypeScriptImports, TypeTranspiler},
 };
 
 pub(crate) trait ExecutableEntry {
@@ -14,6 +14,7 @@ pub(crate) trait ExecutableEntry {
         &self,
         items: &[Item],
         modules: &BTreeMap<String, String>,
+        type_transpiler: &TypeTranspiler<'_>,
     ) -> Result<TypeScriptFile<RustTypeTranspiledIntoTs>, Box<dyn Error>>;
 }
 
@@ -22,6 +23,7 @@ impl ExecutableEntry for ItemFn {
         &self,
         items: &[Item],
         modules: &BTreeMap<String, String>,
+        type_transpiler: &TypeTranspiler<'_>,
     ) -> Result<TypeScriptFile<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         if !self.sig.inputs.is_empty() || self.sig.asyncness.is_some() {
             return Err("unsupported Rust executable entry signature".into());
@@ -37,7 +39,8 @@ impl ExecutableEntry for ItemFn {
             _ => return Err("unsupported executable return type".into()),
         };
 
-        let mut emitter = TypeScriptExpressionEmitter::new("main".to_owned(), items, &self.sig);
+        let mut emitter =
+            TypeScriptExpressionEmitter::new("main".to_owned(), items, &self.sig, type_transpiler);
 
         let body = emitter.block_with_tail(&self.block, 2, return_type != "void")?;
 

@@ -30,12 +30,12 @@ import {
   type Socket,
 } from "node:net";
 
-import type { RustResult } from "./rust_runtime";
+import type { RustResult } from "./rust_runtime.js";
 import {
   rustSocketAddr,
   type RustDuration,
   type RustSocketAddr,
-} from "./rust_types";
+} from "./rust_types.js";
 
 "#,
             BinaryData::CONTENT,

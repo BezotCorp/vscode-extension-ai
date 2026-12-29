@@ -1,29 +1,32 @@
-use std::{error::Error, fs, io::ErrorKind, path::Path};
+use std::error::Error;
 
+use serde::ser::SerializeMap;
+use serde::{Serialize, Serializer};
 use serde_json::{Map, Value, json};
 
-/*
- * The package.json of a generated package, whatever its language.
- * The package owns its SemVer version: regeneration keeps the one
- * already present in the output directory.
- */
+/* The package.json of a generated ECMAScript package. */
 pub(crate) struct PackageJson {
     root: Map<String, Value>,
     dependencies: Map<String, Value>,
+    exports: Vec<(String, ExportTarget)>,
 }
 
 impl PackageJson {
-    pub(crate) fn new(name: String, private: bool, output: &Path) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn new(name: String, version: String, private: bool) -> Self {
         let mut package = Self {
             root: Map::new(),
             dependencies: Map::new(),
+            exports: Vec::new(),
         };
 
         package.set("name", Value::String(name));
-        package.set("version", Value::String(Self::existing_version(output)?));
-        package.set("private", Value::Bool(private));
+        package.set("version", Value::String(version));
 
-        Ok(package)
+        if private {
+            package.set("private", Value::Bool(true));
+        }
+
+        package
     }
 
     pub(crate) fn set(&mut self, key: &str, value: Value) {
@@ -31,14 +34,59 @@ impl PackageJson {
     }
 
     pub(crate) fn set_library_entry(&mut self, path: &str) {
-        self.set("exports", json!({ ".": { "default": path } }));
+        self.add_export_condition("default", path);
         self.set("main", Value::String(path.to_owned()));
     }
 
     pub(crate) fn add_export_condition(&mut self, condition: &str, path: &str) {
-        if let Some(exports) = self.root.get_mut("exports") {
-            exports["."][condition] = Value::String(path.to_owned());
+        if let Some((_, existing)) = self.exports.iter_mut().find(|(name, _)| name == condition) {
+            *existing = ExportTarget::Path(path.to_owned());
+
+            return;
         }
+
+        let position = if condition == "default" {
+            self.exports.len()
+        } else {
+            self.exports
+                .iter()
+                .position(|(name, _)| name == "default")
+                .unwrap_or(self.exports.len())
+        };
+
+        self.exports.insert(
+            position,
+            (condition.to_owned(), ExportTarget::Path(path.to_owned())),
+        );
+    }
+
+    pub(crate) fn add_runtime_export(
+        &mut self,
+        condition: &str,
+        types: String,
+        javascript: String,
+    ) {
+        let target = ExportTarget::Conditions(vec![
+            ("types".to_owned(), ExportTarget::Path(types)),
+            ("default".to_owned(), ExportTarget::Path(javascript)),
+        ]);
+
+        if let Some((_, existing)) = self.exports.iter_mut().find(|(name, _)| name == condition) {
+            *existing = target;
+            return;
+        }
+
+        let position = if condition == "default" {
+            self.exports.len()
+        } else {
+            self.exports
+                .iter()
+                .position(|(name, _)| name == "default")
+                .unwrap_or(self.exports.len())
+        };
+
+        self.exports
+            .insert(position, (condition.to_owned(), target));
     }
 
     pub(crate) fn set_executable(&mut self, name: &str, path: &str) {
@@ -57,30 +105,78 @@ impl PackageJson {
             self.set("dependencies", Value::Object(dependencies));
         }
 
-        Ok(format!(
-            "{}\n",
-            serde_json::to_string_pretty(&Value::Object(self.root))?,
-        ))
+        Ok(format!("{}\n", serde_json::to_string_pretty(&self)?,))
     }
+}
 
-    fn existing_version(output: &Path) -> Result<String, Box<dyn Error>> {
-        let path = output.join("package.json");
+impl Serialize for PackageJson {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut map = serializer.serialize_map(None)?;
 
-        let content = match fs::read_to_string(&path) {
-            Ok(content) => content,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Ok("0.1.0".to_owned());
+        for (key, value) in &self.root {
+            if key == "exports" && !self.exports.is_empty() {
+                continue;
             }
-            Err(error) => return Err(error.into()),
-        };
 
-        let package: Value = serde_json::from_str(&content)?;
+            map.serialize_entry(key, value)?;
+        }
 
-        package
-            .get("version")
-            .and_then(Value::as_str)
-            .filter(|version| !version.trim().is_empty())
-            .map(str::to_owned)
-            .ok_or_else(|| format!("missing package version in {}", path.display()).into())
+        if !self.exports.is_empty() {
+            map.serialize_entry("exports", &PackageExports(&self.exports))?;
+        }
+
+        map.end()
+    }
+}
+
+enum ExportTarget {
+    Path(String),
+    Conditions(Vec<(String, ExportTarget)>),
+}
+
+impl Serialize for ExportTarget {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match self {
+            Self::Path(path) => serializer.serialize_str(path),
+            Self::Conditions(conditions) => ExportConditions(conditions).serialize(serializer),
+        }
+    }
+}
+
+struct PackageExports<'a>(&'a [(String, ExportTarget)]);
+
+impl Serialize for PackageExports<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut map = serializer.serialize_map(Some(1))?;
+
+        map.serialize_entry(".", &ExportConditions(self.0))?;
+
+        map.end()
+    }
+}
+
+struct ExportConditions<'a>(&'a [(String, ExportTarget)]);
+
+impl Serialize for ExportConditions<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+
+        for (condition, path) in self.0 {
+            map.serialize_entry(condition, path)?;
+        }
+
+        map.end()
     }
 }

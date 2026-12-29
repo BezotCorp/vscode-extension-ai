@@ -68,11 +68,7 @@ impl<'a> TypeScriptImports<'a> {
             "f32",
         ] {
             if (self.body.contains(&format!("{name}(")) || self.body.contains(&format!("{name}.")))
-                && let Some(numeric_type) = RustTypeTranspiledIntoTs::from_rust_ident(name)
-                && self
-                    .types
-                    .iter()
-                    .any(|ty| ty.declarations().contains(&numeric_type))
+                && RustTypeTranspiledIntoTs::from_rust_ident(name).is_some()
             {
                 numeric_imports.insert(name);
             }

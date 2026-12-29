@@ -80,7 +80,7 @@ impl TestEnvironment {
             .expect("cannot execute generated JavaScript")
     }
 
-    pub fn link_generated_dependencies(&self, package: &str) {
+    pub fn link_generated_dependencies(&self, package: &str, available_packages: &[&str]) {
         let package_root = self.path(package);
 
         let manifest: Value = serde_json::from_str(&self.read(&format!("{package}/package.json")))
@@ -93,26 +93,36 @@ impl TestEnvironment {
         for (name, dependency) in dependencies {
             let dependency = dependency.as_str().expect("invalid generated dependency");
 
-            let Some(relative) = dependency.strip_prefix("link:") else {
-                assert!(
-                    !dependency.starts_with("file:"),
-                    "generated local dependency must use a symbolic link",
-                );
+            assert!(
+                !dependency.starts_with("link:") && !dependency.starts_with("file:"),
+                "published manifests must not contain local dependency URLs",
+            );
+
+            let source = available_packages.iter().find_map(|candidate| {
+                let candidate = self.path(candidate);
+
+                let manifest: Value = serde_json::from_str(
+                    &fs::read_to_string(candidate.join("package.json"))
+                        .expect("cannot read dependency manifest"),
+                )
+                .expect("cannot parse dependency manifest");
+
+                if manifest["name"].as_str() != Some(name.as_str()) {
+                    return None;
+                }
+
+                assert_eq!(manifest["version"].as_str(), Some(dependency),);
+
+                Some(candidate)
+            });
+
+            let Some(source) = source else {
                 continue;
             };
 
-            let source = package_root
-                .join(relative)
+            let source = source
                 .canonicalize()
                 .expect("cannot resolve generated dependency");
-
-            let source_manifest: Value = serde_json::from_str(
-                &fs::read_to_string(source.join("package.json"))
-                    .expect("cannot read dependency manifest"),
-            )
-            .expect("cannot parse dependency manifest");
-
-            assert_eq!(source_manifest["name"].as_str(), Some(name.as_str()),);
 
             let destination = package_root.join("node_modules").join(name);
 
@@ -140,8 +150,7 @@ impl TestEnvironment {
                 json!({
                     "source": source,
                     "output": output,
-                    "runtime": "node",
-                    "publish": false
+                    "runtime": "node"
                 })
             })
             .collect();
