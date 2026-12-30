@@ -254,6 +254,6 @@ Contributions should preserve the explicit tool boundaries, permission model and
 
 ## License
 
-MIT License
+Apache License 2.0 — see [LICENSE](LICENSE).
 
-Copyright (c) BezotCorp
+Copyright 2026 Rémi Bezot, operating as BezotCorp

@@ -9,7 +9,7 @@
     "color": "#0A1025",
     "theme": "dark"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/BezotCorp/vscode-extension-ai.git"
