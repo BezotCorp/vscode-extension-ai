@@ -17,6 +17,7 @@ pub(crate) struct State {
 
 fn valid_target(value: &str) -> bool {
     !value.is_empty()
+        && value != "universal"
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')

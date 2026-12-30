@@ -33,8 +33,4 @@ jobs:
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
         shell: bash
         run: |
-          if [[ '${{ matrix.target }}' == 'universal' ]]; then
-            pnpm --dir extension run package
-          else
-            pnpm --dir extension run package --target '${{ matrix.target }}'
-          fi
+          pnpm --dir extension run package --target '${{ matrix.target }}'

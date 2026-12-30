@@ -23,10 +23,6 @@
     {
       "os": "macos-15",
       "target": "darwin-arm64"
-    },
-    {
-      "os": "ubuntu-latest",
-      "target": "universal"
     }
   ]
 }

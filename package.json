@@ -1,0 +1,8 @@
+{
+  "name": "bezotcorp-ai-workspace",
+  "private": true,
+  "scripts": {
+    "build:typescript-libraries": "pnpm --filter './libraries/typescript/*' run build",
+    "check:typescript-libraries": "pnpm --filter './libraries/typescript/*' run check"
+  }
+}

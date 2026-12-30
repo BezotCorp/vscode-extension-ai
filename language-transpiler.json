@@ -1,0 +1,18 @@
+{
+  "crates": [
+    {
+      "source": "libraries/data-schema/security-hub",
+      "output": "libraries/typescript/security-hub",
+      "runtime": "node",
+      "publish": false,
+      "package": "@bezotcorp/security-hub"
+    },
+    {
+      "source": "libraries/websocket",
+      "output": "libraries/typescript/websocket",
+      "runtime": "node",
+      "publish": false,
+      "package": "@bezotcorp/websocket"
+    }
+  ]
+}
