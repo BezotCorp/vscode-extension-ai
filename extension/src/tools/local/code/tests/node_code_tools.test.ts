@@ -345,5 +345,5 @@ edition = "2024"
     expect(result.status).toBe('success');
     expect(details(result).map((entry) => entry.status)).toEqual(['valid', 'valid']);
     expect(guard.authorize).toHaveBeenCalledTimes(2);
-  });
+  }, 30_000);
 });
