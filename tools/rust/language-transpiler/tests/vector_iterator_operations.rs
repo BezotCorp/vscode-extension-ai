@@ -91,7 +91,7 @@ impl Collections {
         values
     }
 
-    pub fn length(values: Vec<bool>) -> usize {
+    pub fn vector_length(values: Vec<bool>) -> usize {
         values.len()
     }
 
@@ -199,8 +199,8 @@ assert.deepEqual(
   [true, false],
 );
 
-assert.equal(Collections.length([]), pointer(0));
-assert.equal(Collections.length([false, true]), pointer(2));
+assert.equal(Collections.vector_length([]), pointer(0));
+assert.equal(Collections.vector_length([false, true]), pointer(2));
 assert.equal(Collections.empty([]), true);
 assert.equal(Collections.empty([false]), false);
 

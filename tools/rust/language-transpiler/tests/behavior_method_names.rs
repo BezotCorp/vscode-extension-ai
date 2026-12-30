@@ -106,3 +106,19 @@ impl Product {
         "reserved TypeScript method name",
     );
 }
+
+#[test]
+fn rejects_reserved_static_length_name() {
+    reject(
+        r#"
+pub struct Collections;
+
+impl Collections {
+    pub fn length(values: Vec<bool>) -> usize {
+        values.len()
+    }
+}
+"#,
+        "reserved TypeScript method name: Collections::length maps to length",
+    );
+}
