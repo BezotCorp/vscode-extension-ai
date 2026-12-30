@@ -33,6 +33,10 @@ impl SynTypeReading for Type {
 
             Type::Group(group) => group.elem.type_argument(index),
 
+            Type::Slice(slice) => (index == 0).then(|| slice.elem.as_ref().clone()),
+
+            Type::Array(array) => (index == 0).then(|| array.elem.as_ref().clone()),
+
             Type::Path(path) => {
                 let segment = path.path.segments.last()?;
 

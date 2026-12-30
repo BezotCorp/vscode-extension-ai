@@ -120,95 +120,158 @@ impl Operations {
 import assert from 'node:assert/strict';
 import { Operations } from './dist/index.js';
 
-assert.deepEqual(Operations.optionError(false), { Ok: false });
-assert.deepEqual(Operations.optionError(null), { Err: 'missing' });
+assert.deepEqual(Operations.option_error(false), { Ok: false });
+assert.deepEqual(Operations.option_error(null), { Err: 'missing' });
 
-assert.equal(Operations.optionFallback(false), false);
-assert.equal(Operations.optionFallback(null), true);
+assert.equal(Operations.option_fallback(false), false);
+assert.equal(Operations.option_fallback(null), true);
 
-assert.equal(Operations.optionFilter(true), true);
-assert.equal(Operations.optionFilter(false), null);
-assert.equal(Operations.optionFilter(null), null);
+assert.equal(Operations.option_filter(true), true);
+assert.equal(Operations.option_filter(false), null);
+assert.equal(Operations.option_filter(null), null);
 
-assert.equal(Operations.optionAndThen(true), false);
-assert.equal(Operations.optionAndThen(null), null);
+assert.equal(Operations.option_and_then(true), false);
+assert.equal(Operations.option_and_then(null), null);
 
-assert.equal(Operations.optionOrElse(false), false);
-assert.equal(Operations.optionOrElse(null), true);
-assert.equal(Operations.optionOr(false), false);
-assert.equal(Operations.optionOr(null), true);
+assert.equal(Operations.option_or_else(false), false);
+assert.equal(Operations.option_or_else(null), true);
+assert.equal(Operations.option_or(false), false);
+assert.equal(Operations.option_or(null), true);
 
-assert.equal(Operations.resultFallback({ Ok: false }), false);
-assert.equal(Operations.resultFallback({ Err: 'failure' }), true);
+assert.equal(Operations.result_fallback({ Ok: false }), false);
+assert.equal(Operations.result_fallback({ Err: 'failure' }), true);
 
-assert.deepEqual(Operations.resultRecover({ Ok: false }), { Ok: false });
-assert.deepEqual(Operations.resultRecover({ Err: 'failure' }), { Ok: true });
+assert.deepEqual(Operations.result_recover({ Ok: false }), { Ok: false });
+assert.deepEqual(Operations.result_recover({ Err: 'failure' }), { Ok: true });
 
-assert.equal(Operations.resultOk({ Ok: false }), true);
-assert.equal(Operations.resultOk({ Err: 'failure' }), false);
-assert.equal(Operations.resultErr({ Ok: false }), false);
-assert.equal(Operations.resultErr({ Err: 'failure' }), true);
+assert.equal(Operations.result_ok({ Ok: false }), true);
+assert.equal(Operations.result_ok({ Err: 'failure' }), false);
+assert.equal(Operations.result_err({ Ok: false }), false);
+assert.equal(Operations.result_err({ Err: 'failure' }), true);
 
-assert.equal(Operations.stringLength('abc'), 3n);
-assert.equal(Operations.stringLength('é'), 2n);
-assert.equal(Operations.stringLength('😀'), 4n);
+assert.equal(Operations.string_length('abc'), 3n);
+assert.equal(Operations.string_length('é'), 2n);
+assert.equal(Operations.string_length('😀'), 4n);
 
 // A successful value must not evaluate the alternative.
 // Accessing an empty vector would otherwise fail.
-assert.equal(Operations.lazyOption(false, []), false);
-assert.equal(Operations.lazyOption(null, [true]), true);
-assert.throws(() => Operations.lazyOption(null, []));
+assert.equal(Operations.lazy_option(false, []), false);
+assert.equal(Operations.lazy_option(null, [true]), true);
+assert.throws(() => Operations.lazy_option(null, []));
 
 assert.deepEqual(
-  Operations.lazyOptionError(false, []),
+  Operations.lazy_option_error(false, []),
   { Ok: false },
 );
 assert.deepEqual(
-  Operations.lazyOptionError(null, ['missing']),
+  Operations.lazy_option_error(null, ['missing']),
   { Err: 'missing' },
 );
-assert.throws(() => Operations.lazyOptionError(null, []));
+assert.throws(() => Operations.lazy_option_error(null, []));
 
-assert.equal(Operations.lazyResult({ Ok: false }, []), false);
+assert.equal(Operations.lazy_result({ Ok: false }, []), false);
 assert.equal(
-  Operations.lazyResult({ Err: 'failure' }, [true]),
+  Operations.lazy_result({ Err: 'failure' }, [true]),
   true,
 );
 assert.throws(
-  () => Operations.lazyResult({ Err: 'failure' }, []),
+  () => Operations.lazy_result({ Err: 'failure' }, []),
 );
 
-assert.equal(Operations.optionAndThenNone(true), null);
-assert.equal(Operations.optionAndThenNone(false), null);
-assert.equal(Operations.optionAndThenNone(null), null);
+assert.equal(Operations.option_and_then_none(true), null);
+assert.equal(Operations.option_and_then_none(false), null);
+assert.equal(Operations.option_and_then_none(null), null);
 
-assert.equal(Operations.optionOrElseNone(false), false);
-assert.equal(Operations.optionOrElseNone(null), null);
+assert.equal(Operations.option_or_else_none(false), false);
+assert.equal(Operations.option_or_else_none(null), null);
 
 assert.deepEqual(
-  Operations.resultRecoverError({ Err: 'original' }),
+  Operations.result_recover_error({ Err: 'original' }),
   { Err: 'original' },
 );
 assert.deepEqual(
-  Operations.resultRecoverError({ Ok: false }),
+  Operations.result_recover_error({ Ok: false }),
   { Ok: false },
 );
 
-assert.equal(Operations.optionMatch(true), true);
-assert.equal(Operations.optionMatch(false), false);
-assert.equal(Operations.optionMatch(null), true);
+assert.equal(Operations.option_match(true), true);
+assert.equal(Operations.option_match(false), false);
+assert.equal(Operations.option_match(null), true);
 
-assert.equal(Operations.optionNumber(0), 0);
-assert.equal(Operations.optionNumber(null), 42);
-assert.equal(Operations.optionString(''), '');
-assert.equal(Operations.optionString(null), 'fallback');
+assert.equal(Operations.option_number(0), 0);
+assert.equal(Operations.option_number(null), 42);
+assert.equal(Operations.option_string(''), '');
+assert.equal(Operations.option_string(null), 'fallback');
 
-assert.equal(Operations.stringLength(''), 0n);
-assert.equal(Operations.stringLength('aé😀'), 7n);
-assert.equal(Operations.stringLength('e\u0301'), 3n);
+assert.equal(Operations.string_length(''), 0n);
+assert.equal(Operations.string_length('aé😀'), 7n);
+assert.equal(Operations.string_length('e\u0301'), 3n);
 "#,
         ],
     );
 
     TestEnvironment::assert_success(&output);
+}
+
+#[test]
+fn propagates_aliased_error_types() {
+    let environment = TestEnvironment::prepare(&["rust", "cargo", "library"]);
+
+    environment.write(
+        "src/lib.rs",
+        r#"
+pub struct Failure;
+pub type Outcome = Result<bool, Failure>;
+pub struct Operations;
+
+impl Operations {
+
+    pub fn run(value: Outcome) -> Result<bool, Failure> {
+        let value = value?;
+        Ok(!value)
+    }
+
+}
+"#,
+    );
+
+    environment.configure(&[(".", "generated")]);
+    environment.generate();
+    environment.check();
+    environment.build_typescript("generated");
+    environment.assert_script(
+        "generated",
+        r#"
+import assert from 'node:assert/strict';
+import { Operations } from './dist/index.js';
+
+
+"#,
+    );
+}
+
+#[test]
+fn rejects_propagation_of_unknown_operations() {
+    let environment = TestEnvironment::prepare(&["rust", "cargo", "library"]);
+
+    environment.write(
+        "src/lib.rs",
+        r#"
+pub struct Operations;
+
+impl Operations {
+
+    pub fn run() -> Result<bool, std::io::Error> {
+        let value = mystery()?;
+        Ok(value)
+    }
+
+}
+"#,
+    );
+
+    environment.configure(&[(".", "generated")]);
+    environment.assert_rejection("generate", "mystery");
+
+    assert!(!environment.path("generated").exists());
 }

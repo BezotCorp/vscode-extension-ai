@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use syn::{Expr, ExprCall, ExprMethodCall, ImplItem, Item, ItemFn, Visibility, visit::Visit};
+use syn::{ImplItem, Item, ItemFn, Visibility};
 
+use crate::ecosystem_rust::rust_lang::dependency_visitor::DependencyVisitor;
 use crate::ecosystem_rust::{ImplOwner, ReachableItem};
 
 pub(crate) struct RustReachability {
@@ -69,18 +70,16 @@ impl RustReachability {
                 continue;
             };
 
-            let mut visitor = DependencyVisitor::default();
+            let visitor = DependencyVisitor::analyse(body);
 
-            visitor.visit_block(body);
-
-            for function in visitor.called_functions {
-                if functions.contains_key(&function) {
-                    roots.push_back(ReachableItem::Function(function));
+            for function in visitor.called_functions() {
+                if functions.contains_key(function) {
+                    roots.push_back(ReachableItem::Function(function.clone()));
                 }
             }
 
-            for method in visitor.called_methods {
-                if let Some(candidates) = methods.get(&method) {
+            for method in visitor.called_methods() {
+                if let Some(candidates) = methods.get(method) {
                     for (owner, _) in candidates {
                         roots.push_back(ReachableItem::Method {
                             owner: owner.clone(),
@@ -104,48 +103,5 @@ impl RustReachability {
             owner: owner.to_owned(),
             name: name.to_owned(),
         })
-    }
-}
-
-#[derive(Default)]
-struct DependencyVisitor {
-    called_functions: BTreeSet<String>,
-    called_methods: BTreeSet<String>,
-}
-
-impl<'ast> Visit<'ast> for DependencyVisitor {
-    fn visit_expr_call(&mut self, expression: &'ast ExprCall) {
-        if let Expr::Path(path) = expression.func.as_ref() {
-            let segments = path
-                .path
-                .segments
-                .iter()
-                .map(|segment| segment.ident.to_string())
-                .collect::<Vec<_>>();
-
-            if let Some(name) = segments.last() {
-                self.called_functions.insert(name.clone());
-
-                /*
-                 * Foo::bar(...)
-                 *
-                 * Conservatively treat bar as a potentially
-                 * reachable associated method as well.
-                 *
-                 * Over-inclusion is safe here; omission is not.
-                 */
-                if segments.len() >= 2 {
-                    self.called_methods.insert(name.clone());
-                }
-            }
-        }
-
-        syn::visit::visit_expr_call(self, expression);
-    }
-
-    fn visit_expr_method_call(&mut self, expression: &'ast ExprMethodCall) {
-        self.called_methods.insert(expression.method.to_string());
-
-        syn::visit::visit_expr_method_call(self, expression);
     }
 }

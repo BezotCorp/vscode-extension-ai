@@ -22,23 +22,39 @@ fn reject(source: &str, diagnostic: &str) {
 }
 
 #[test]
-fn rejects_methods_with_identical_typescript_names() {
-    reject(
+fn keeps_distinct_rust_method_names_distinct() {
+    let environment = TestEnvironment::prepare(&["rust", "cargo", "library"]);
+
+    environment.write(
+        "src/lib.rs",
         r#"
 pub struct Product;
 
 impl Product {
-    pub fn get_value(&self) -> bool {
+    pub fn get_value() -> bool {
         true
     }
 
     #[allow(non_snake_case)]
-    pub fn getValue(&self) -> bool {
+    pub fn getValue() -> bool {
         false
     }
 }
 "#,
-        "TypeScript method name collision",
+    );
+
+    environment.configure(&[(".", "generated")]);
+    environment.generate();
+    environment.build_typescript("generated");
+    environment.assert_script(
+        "generated",
+        r#"
+import assert from 'node:assert/strict';
+import { Product } from './dist/index.js';
+
+assert.equal(Product.get_value(), true);
+assert.equal(Product.getValue(), false);
+"#,
     );
 }
 

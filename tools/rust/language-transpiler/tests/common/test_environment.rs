@@ -198,6 +198,26 @@ impl TestEnvironment {
         );
     }
 
+    pub fn assert_rejection(&self, command: &str, diagnostic: &str) {
+        let output = self.execute(command);
+
+        Self::assert_failure(&output);
+
+        let diagnostics = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+
+        assert!(diagnostics.contains(diagnostic), "{diagnostics}");
+    }
+
+    pub fn assert_script(&self, package: &str, script: &str) {
+        Self::assert_success(
+            &self.execute_node(package, &["--input-type=module", "--eval", script]),
+        );
+    }
+
     pub fn write(&self, relative: &str, content: &str) {
         let path = self.path(relative);
 

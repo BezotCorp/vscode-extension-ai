@@ -113,17 +113,17 @@ assert.equal(Arithmetic.subtract(127, -1), null);
 const unsignedMaximum = (1n << 128n) - 1n;
 const signedMinimum = -(1n << 127n);
 
-assert.equal(Arithmetic.multiplyWide(unsignedMaximum, 1n), unsignedMaximum);
-assert.equal(Arithmetic.multiplyWide(unsignedMaximum, 2n), null);
-assert.equal(Arithmetic.multiplyWide(unsignedMaximum, 0n), 0n);
-assert.equal(Arithmetic.divideWide(signedMinimum, -1n), null);
-assert.equal(Arithmetic.divideWide(signedMinimum, 1n), signedMinimum);
-assert.equal(Arithmetic.divideWide(1n, 0n), null);
+assert.equal(Arithmetic.multiply_wide(unsignedMaximum, 1n), unsignedMaximum);
+assert.equal(Arithmetic.multiply_wide(unsignedMaximum, 2n), null);
+assert.equal(Arithmetic.multiply_wide(unsignedMaximum, 0n), 0n);
+assert.equal(Arithmetic.divide_wide(signedMinimum, -1n), null);
+assert.equal(Arithmetic.divide_wide(signedMinimum, 1n), signedMinimum);
+assert.equal(Arithmetic.divide_wide(1n, 0n), null);
 
 const pointerMaximum = pointer((1n << BigInt(pointerBits)) - 1n);
 
-assert.equal(Arithmetic.addPointer(pointerMaximum, pointer(0)), pointerMaximum);
-assert.equal(Arithmetic.addPointer(pointerMaximum, pointer(1)), null);
+assert.equal(Arithmetic.add_pointer(pointerMaximum, pointer(0)), pointerMaximum);
+assert.equal(Arithmetic.add_pointer(pointerMaximum, pointer(1)), null);
 
 // Invalid JavaScript arguments must not be interpreted
 // as valid Rust operands.
@@ -132,8 +132,8 @@ assert.throws(() => Arithmetic.add(256, 0));
 assert.throws(() => Arithmetic.add(0.5, 1));
 assert.throws(() => Arithmetic.add(NaN, 1));
 assert.throws(() => Arithmetic.add("1", 1));
-assert.throws(() => Arithmetic.multiplyWide(1, 1n));
-assert.throws(() => Arithmetic.multiplyWide("1", 1n));
+assert.throws(() => Arithmetic.multiply_wide(1, 1n));
+assert.throws(() => Arithmetic.multiply_wide("1", 1n));
 
 assert.equal(Arithmetic.increment(254), 255);
 assert.equal(Arithmetic.increment(255), null);
@@ -141,8 +141,8 @@ assert.equal(Arithmetic.increment(255), null);
 assert.equal(Arithmetic.decrement(-2147483647), -2147483648);
 assert.equal(Arithmetic.decrement(-2147483648), null);
 
-assert.equal(Arithmetic.addWideLiteral(0n), 1n);
-assert.equal(Arithmetic.addWideLiteral((1n << 128n) - 1n), null);
+assert.equal(Arithmetic.add_wide_literal(0n), 1n);
+assert.equal(Arithmetic.add_wide_literal((1n << 128n) - 1n), null);
 
 assert.equal(Arithmetic.absolute(-128), 128);
 assert.equal(Arithmetic.absolute(127), 127);
@@ -150,14 +150,14 @@ assert.equal(Arithmetic.absolute(0), 0);
 assert.throws(() => Arithmetic.absolute(128));
 assert.throws(() => Arithmetic.absolute(1n));
 
-assert.equal(Arithmetic.absoluteWide(-(1n << 127n)), 1n << 127n);
-assert.equal(Arithmetic.absoluteWide(-1n), 1n);
-assert.throws(() => Arithmetic.absoluteWide(1));
+assert.equal(Arithmetic.absolute_wide(-(1n << 127n)), 1n << 127n);
+assert.equal(Arithmetic.absolute_wide(-1n), 1n);
+assert.throws(() => Arithmetic.absolute_wide(1));
 
 const pointerSignBit = 1n << BigInt(pointerBits - 1);
 
 assert.equal(
-  Arithmetic.absolutePointer(pointer(-pointerSignBit)),
+  Arithmetic.absolute_pointer(pointer(-pointerSignBit)),
   pointer(pointerSignBit),
 );
 "#

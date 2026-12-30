@@ -168,26 +168,26 @@ assert.equal(Collections.next([false, true]), false);
 
 // Early termination must consume only the necessary
 // elements, without closing the underlying generator.
-assert.equal(Collections.findThenNext([false, true, false]), false);
-assert.equal(Collections.findThenNext([true, true]), true);
-assert.equal(Collections.findThenNext([false, false]), null);
-assert.equal(Collections.findThenNext([]), null);
+assert.equal(Collections.find_then_next([false, true, false]), false);
+assert.equal(Collections.find_then_next([true, true]), true);
+assert.equal(Collections.find_then_next([false, false]), null);
+assert.equal(Collections.find_then_next([]), null);
 
-assert.equal(Collections.anyThenNext([false, true, false]), false);
-assert.equal(Collections.anyThenNext([true, true]), true);
-assert.equal(Collections.anyThenNext([false, false]), null);
+assert.equal(Collections.any_then_next([false, true, false]), false);
+assert.equal(Collections.any_then_next([true, true]), true);
+assert.equal(Collections.any_then_next([false, false]), null);
 
-assert.equal(Collections.allThenNext([true, false, true]), true);
-assert.equal(Collections.allThenNext([false, false]), false);
-assert.equal(Collections.allThenNext([true, true]), null);
+assert.equal(Collections.all_then_next([true, false, true]), true);
+assert.equal(Collections.all_then_next([false, false]), false);
+assert.equal(Collections.all_then_next([true, true]), null);
 
-assert.equal(Collections.skipTake([true, false, true], pointer(0), pointer(0)), pointer(0));
-assert.equal(Collections.skipTake([true, false, true], pointer(1), pointer(1)), pointer(1));
-assert.equal(Collections.skipTake([true, false, true], pointer(1), pointer(9)), pointer(2));
-assert.equal(Collections.skipTake([true, false, true], pointer(9), pointer(9)), pointer(0));
+assert.equal(Collections.skip_take([true, false, true], pointer(0), pointer(0)), pointer(0));
+assert.equal(Collections.skip_take([true, false, true], pointer(1), pointer(1)), pointer(1));
+assert.equal(Collections.skip_take([true, false, true], pointer(1), pointer(9)), pointer(2));
+assert.equal(Collections.skip_take([true, false, true], pointer(9), pointer(9)), pointer(0));
 
-assert.equal(Collections.filterCount([]), pointer(0));
-assert.equal(Collections.filterCount([false, true, false, true]), pointer(2));
+assert.equal(Collections.filter_count([]), pointer(0));
+assert.equal(Collections.filter_count([false, true, false, true]), pointer(2));
 
 assert.deepEqual(Collections.truncate([true, false], pointer(0)), []);
 assert.deepEqual(Collections.truncate([true, false], pointer(1)), [true]);
@@ -204,14 +204,14 @@ assert.equal(Collections.length([false, true]), pointer(2));
 assert.equal(Collections.empty([]), true);
 assert.equal(Collections.empty([false]), false);
 
-assert.equal(Collections.filteredThenNext([true, false, true]), true);
-assert.equal(Collections.filteredThenNext([false, true, false]), null);
+assert.equal(Collections.filtered_then_next([true, false, true]), true);
+assert.equal(Collections.filtered_then_next([false, true, false]), null);
 
-assert.equal(Collections.skippedThenNext([false, true, false]), false);
-assert.equal(Collections.skippedThenNext([true, false]), null);
+assert.equal(Collections.skipped_then_next([false, true, false]), false);
+assert.equal(Collections.skipped_then_next([true, false]), null);
 
 assert.equal(
-  Collections.skipTake([true, false], pointerMaximum, pointer(1)),
+  Collections.skip_take([true, false], pointerMaximum, pointer(1)),
   pointer(0),
 );
 

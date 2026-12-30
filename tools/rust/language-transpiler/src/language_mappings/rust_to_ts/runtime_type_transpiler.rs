@@ -41,7 +41,7 @@ impl RuntimeTypeTranspiler {
             "std::error::Error"
             | "std::io::Error"
             | "tokio_tungstenite::tungstenite::Error"
-            | "tungstenite::Error" => Some(Ok(TypeScriptType::raw("Error"))),
+            | "tungstenite::Error" => Some(Ok(TypeScriptType::raw("globalThis.Error"))),
 
             "std::net::TcpListener" | "tokio::net::TcpListener" => {
                 if self.environment == Some(JsEnvironment::Node) {

@@ -79,12 +79,20 @@ impl<'a> TypeScriptDefaultMethod<'a> {
             let constructor = declaration.typescript_constructor_name();
 
             if declaration.is_integer() {
-                return Ok(format!("{constructor}.fromInteger(0n)"));
+                return Ok(format!("\u{1}{constructor}\u{1}.fromInteger(0n)"));
             }
 
             if constructor == "f32" {
-                return Ok("f32(0)".to_owned());
+                return Ok("\u{1}f32\u{1}(0)".to_owned());
             }
+        }
+
+        if self.semantic_items.iter().any(|item| match item {
+            Item::Struct(item) => item.ident == name.as_str(),
+            Item::Enum(item) => item.ident == name.as_str(),
+            _ => false,
+        }) {
+            return Err(format!("unsupported derived Default type: {name}").into());
         }
 
         match name.as_str() {
@@ -127,9 +135,9 @@ impl<'a> TypeScriptDefaultMethod<'a> {
         }
 
         let constructor = if fields.is_empty() {
-            format!("new {owner}()")
+            format!("new \u{1}{owner}\u{1}()")
         } else {
-            format!("new {owner}({{ {} }})", fields.join(", "))
+            format!("new \u{1}{owner}\u{1}({{ {} }})", fields.join(", "))
         };
 
         Ok(format!(

@@ -22,13 +22,13 @@ impl RuntimeRequirements {
     ) -> Self {
         let node_runtime = files
             .iter()
-            .any(|file| file.content().contains(TypeScriptNodeRuntime::MODULE));
+            .any(|file| Self::imports_from(file.content(), TypeScriptNodeRuntime::MODULE));
 
         let rust_runtime = behavior_uses_rust_runtime
             || node_runtime
             || files
                 .iter()
-                .any(|file| file.content().contains(RustRuntimeTs::MODULE));
+                .any(|file| Self::imports_from(file.content(), RustRuntimeTs::MODULE));
 
         let mut strict_types = files
             .iter()
@@ -52,6 +52,11 @@ impl RuntimeRequirements {
             rust_runtime,
             node_runtime,
         }
+    }
+
+    /* A quoted literal is escaped, so only a real import matches. */
+    fn imports_from(content: &str, module: &str) -> bool {
+        content.contains(&format!("from \"{module}.js\""))
     }
 
     pub(crate) fn strict_types(&self) -> &BTreeSet<RustTypeTranspiledIntoTs> {

@@ -1,51 +1,114 @@
-use crate::ecosystem_ecmascript::TypeScriptIdentifiers;
-
 use std::{collections::BTreeSet, error::Error};
 
 use quote::ToTokens;
-use syn::{BinOp, Expr, ExprLit, Lit, Member, Pat, Stmt, UnOp, parse::Parser};
+
+use crate::transpilation::rust_to_ts::{escaping_flow::EscapingFlow, source_names::SourceNames};
+use syn::{
+    BinOp, Expr, ExprLit, Item, Lit, Member, Pat, ReceiverKind, Stmt, Type, UnOp, parse::Parser,
+};
 
 use crate::{
-    ecosystem_rust::{RustExpressionTypes, RustIdentifier, RustInteger, SynTypeReading},
-    language_mappings::{RustName, RustTypeTranspiledIntoTs, TypeScriptIntegerBounds},
-    transpilation::{LiteralExpression, SemanticItems, TypeTranspiler},
+    ecosystem_ecmascript::TypeScriptIdentifiers,
+    ecosystem_rust::{
+        DerivedDefault, RustExpressionTypes, RustIdentifier, RustInteger, RustOperand,
+        RustReachability, RustTypeMembers, SerdeAttributes, SynTypeReading,
+    },
+    language_mappings::{RustTypeTranspiledIntoTs, TypeScriptIntegerBounds},
+    transpilation::{EnumRepresentation, LiteralExpression, SemanticItems, TypeTranspiler},
 };
 
 pub(crate) struct TypeScriptExpressionEmitter<'a> {
     owner: Option<String>,
-    temporary_index: usize,
     expression_types: RustExpressionTypes<'a>,
     type_transpiler: &'a TypeTranspiler<'a>,
     identifiers: TypeScriptIdentifiers,
     numeric_types: BTreeSet<RustTypeTranspiledIntoTs>,
+    return_type: Option<Type>,
+    closure_input: Option<Type>,
+    boundary: Option<String>,
+    propagations: usize,
+    source_names: BTreeSet<String>,
+    owns_receiver: bool,
 }
 
 impl<'a> TypeScriptExpressionEmitter<'a> {
     pub(crate) fn new(
         owner: String,
         items: &'a [syn::Item],
+        block: &syn::Block,
         signature: &syn::Signature,
         type_transpiler: &'a TypeTranspiler<'a>,
     ) -> Self {
-        let mut identifiers = TypeScriptIdentifiers::default();
+        let source_names = SourceNames::collect(signature, block);
+        let mut identifiers =
+            TypeScriptIdentifiers::new(Self::global_names(items), source_names.clone());
 
         for input in &signature.inputs {
             if let syn::FnArg::Typed(argument) = input
                 && let Pat::Ident(identifier) = argument.pat.as_ref()
             {
                 let source = identifier.ident.to_string();
-                identifiers.declare(&source, str::source_name(&source), "__rust_");
+                identifiers.declare(&source, str::source_name(&source));
             }
         }
+
+        let return_type = match &signature.output {
+            syn::ReturnType::Type(_, ty) => Some(ty.as_ref().clone()),
+            syn::ReturnType::Default => None,
+        };
 
         Self {
             expression_types: RustExpressionTypes::new(items, owner.clone(), signature),
             type_transpiler,
             identifiers,
             owner: Some(owner),
-            temporary_index: 0,
             numeric_types: BTreeSet::new(),
+            return_type,
+            closure_input: None,
+            boundary: None,
+            propagations: 0,
+            source_names,
+            owns_receiver: signature
+                .receiver()
+                .is_some_and(|receiver| matches!(receiver.kind, ReceiverKind::Value)),
         }
+    }
+
+    /* Names a local of the generated code must not shadow. */
+    fn global_names(items: &[Item]) -> BTreeSet<String> {
+        let mut names = [
+            "Math",
+            "Object",
+            "Promise",
+            "Symbol",
+            "Uint8Array",
+            "globalThis",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+
+        names.extend(items.iter().filter_map(|item| match item {
+            Item::Struct(item) => Some(item.ident.to_string()),
+            Item::Enum(item) => Some(item.ident.to_string()),
+            Item::Type(item) => Some(item.ident.to_string()),
+            _ => None,
+        }));
+
+        names
+    }
+
+    /* The names the function's source binds. */
+    pub(crate) fn taken_names(&self) -> BTreeSet<String> {
+        self.source_names
+            .union(self.identifiers.used())
+            .cloned()
+            .collect()
+    }
+
+    /* The local that carries `?` out of the function, when the body uses it. */
+    pub(crate) fn boundary(&self) -> Option<&str> {
+        self.boundary.as_deref()
     }
 
     pub(crate) fn parameter_name(&self, source: &str) -> String {
@@ -124,7 +187,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                 let inferred = self.expression_types.infer(&init.expr);
 
-                let value = self.expression(&init.expr, indent)?;
+                let value = self.value(&init.expr, indent)?;
 
                 let pattern = self.pattern(&local.pat)?;
 
@@ -143,8 +206,18 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 self.match_statement(expression, indent, is_tail)
             }
 
+            Stmt::Expr(Expr::Block(block), _) => {
+                let body = self.block_with_tail(&block.block, indent + 2, is_tail)?;
+
+                Ok(format!("{pad}{{\n{body}{pad}}}\n"))
+            }
+
             Stmt::Expr(expression, semicolon) => {
-                let value = self.expression(expression, indent)?;
+                let value = if semicolon.is_none() && is_tail {
+                    self.value(expression, indent)?
+                } else {
+                    self.expression(expression, indent)?
+                };
 
                 if semicolon.is_some()
                     || matches!(
@@ -177,19 +250,13 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
     ) -> Result<String, Box<dyn Error>> {
         match expression {
             Expr::Path(path) => {
-                if matches!(
-                    self.expression_types.variant_fields(&path.path),
-                    Some(syn::Fields::Unit)
-                ) {
-                    let variant = path
-                        .path
-                        .segments
-                        .last()
-                        .ok_or("enum variant has no name")?
-                        .ident
-                        .to_string();
+                if let Some((enumeration, variant)) = self.variant_of(&path.path) {
+                    let representation = EnumRepresentation::new(enumeration)?;
+                    let variant = representation.variant(&variant)?;
 
-                    return Ok(format!("{variant:?}"));
+                    if matches!(variant.fields, syn::Fields::Unit) {
+                        return representation.unit(variant);
+                    }
                 }
 
                 self.path(path)
@@ -201,7 +268,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 {
                     self.numeric_types.insert(RustTypeTranspiledIntoTs::F32);
 
-                    return Ok(format!("f32.castFloat({})", value.base10_digits(),));
+                    return Ok(format!(
+                        "\u{1}f32\u{1}.castFloat({})",
+                        value.base10_digits(),
+                    ));
                 }
 
                 if let Lit::Int(value) = &expression.lit
@@ -224,7 +294,11 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                     let owner = segments.next().map(|segment| segment.ident.to_string());
 
-                    if call.args.is_empty() && function.as_deref() == Some("new") {
+                    let standard_owner =
+                        owner.as_deref().is_some_and(|owner| !self.declares(owner));
+
+                    if standard_owner && call.args.is_empty() && function.as_deref() == Some("new")
+                    {
                         match owner.as_deref() {
                             Some("Vec") => return Ok("[]".to_owned()),
 
@@ -249,6 +323,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                     if let (Some(function), Some(owner)) = (&function, &owner)
                         && function == "from"
+                        && standard_owner
                         && RustInteger::parse(owner).is_some()
                     {
                         if call.args.len() != 1 {
@@ -279,16 +354,13 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         return self.integer_constructor(owner, &value);
                     }
 
-                    if let Some(syn::Fields::Unnamed(fields)) =
-                        self.expression_types.variant_fields(&path.path)
-                    {
-                        let count = fields.unnamed.len();
+                    if let Some((enumeration, variant)) = self.variant_of(&path.path) {
+                        let representation = EnumRepresentation::new(enumeration)?;
+                        let variant = representation.variant(&variant)?;
 
-                        if count != call.args.len() {
+                        if variant.fields.len() != call.args.len() {
                             return Err("enum variant argument count mismatch".into());
                         }
-
-                        let variant = function.ok_or("enum variant has no name")?;
 
                         let arguments = call
                             .args
@@ -296,13 +368,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             .map(|argument| self.expression(argument, indent))
                             .collect::<Result<Vec<_>, _>>()?;
 
-                        let value = if count == 1 {
-                            arguments[0].clone()
-                        } else {
-                            format!("[{}]", arguments.join(", "))
-                        };
-
-                        return Ok(format!("{{ {variant}: {value} }}"));
+                        return representation.tuple(variant, &arguments);
                     }
                 }
 
@@ -315,7 +381,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     .iter()
                     .map(|argument| {
                         if wraps_value {
-                            self.expression(argument, indent)
+                            self.value(argument, indent)
                         } else {
                             self.argument(argument, indent)
                         }
@@ -328,8 +394,16 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Some requires one argument".into());
                         }
 
-                        if let Some(payload) = self.expression_types.infer(&call.args[0]) {
-                            self.type_transpiler.validate_option_payload(&payload)?;
+                        match self.expression_types.infer(&call.args[0]) {
+                            Some(payload) => {
+                                self.type_transpiler.validate_option_payload(&payload)?;
+                            }
+
+                            None if matches!(call.args[0], Expr::Lit(_) | Expr::Unary(_)) => {}
+
+                            None => {
+                                return Err("cannot determine the Some payload type".into());
+                            }
                         }
 
                         Ok(arguments[0].clone())
@@ -358,23 +432,69 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             Expr::MethodCall(call) => {
                 let receiver_type = self.expression_types.infer(&call.receiver);
 
-                let receiver_kind = receiver_type.as_ref().and_then(syn::Type::type_name);
+                let owner = receiver_type
+                    .as_ref()
+                    .and_then(|ty| self.expression_types.declared_name(ty));
+
+                let receiver_kind = receiver_type
+                    .as_ref()
+                    .and_then(|ty| self.expression_types.std_name(ty));
+
+                let method = call.method.to_string();
+                let method = str::source_name(&method).to_owned();
 
                 self.validate_collection_option(
                     receiver_type.as_ref(),
                     receiver_kind.as_deref(),
-                    &call.method.to_string(),
+                    &method,
                 )?;
 
+                if receiver_kind.as_deref() == Some("Option") && method == "map" {
+                    self.validate_mapped_option(expression)?;
+                }
+
                 let receiver = self.expression(&call.receiver, indent)?;
+
+                let input = self.closure_input_of(
+                    receiver_type.as_ref(),
+                    receiver_kind.as_deref(),
+                    &method,
+                );
 
                 let arguments = call
                     .args
                     .iter()
-                    .map(|argument| self.argument(argument, indent))
+                    .map(|argument| {
+                        self.closure_input = input.clone();
+
+                        let value = self.argument(argument, indent);
+
+                        self.closure_input = None;
+
+                        value
+                    })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                let method = call.method.to_string();
+                /* A method of the crate's own type is never a standard one. */
+                if let Some(owner) = owner {
+                    return self.declared_method(
+                        &owner,
+                        &method,
+                        &call.receiver,
+                        receiver,
+                        &arguments,
+                    );
+                }
+
+                let element = receiver_type
+                    .as_ref()
+                    .and_then(|ty| ty.type_argument(0))
+                    .map(|ty| self.expression_types.operand_of(&ty));
+
+                let value_kind = receiver_type
+                    .as_ref()
+                    .map(|ty| self.expression_types.operand_of(ty))
+                    .unwrap_or(RustOperand::Unknown);
 
                 match method.as_str() {
                     "as_str" if matches!(receiver_kind.as_deref(), Some("String" | "str")) => {
@@ -415,7 +535,9 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                         let argument = self.integer_operand(&call.args[0], name, indent)?;
 
-                        Ok(format!("{name}.{operation}({receiver}, {argument})"))
+                        Ok(format!(
+                            "\u{1}{name}\u{1}.{operation}({receiver}, {argument})"
+                        ))
                     }
 
                     "unsigned_abs"
@@ -439,7 +561,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                         self.numeric_types.insert(numeric_type);
 
-                        Ok(format!("{unsigned}.fromUnsignedAbs({receiver})"))
+                        Ok(format!("\u{1}{unsigned}\u{1}.fromUnsignedAbs({receiver})"))
                     }
 
                     "get" | "insert" | "remove"
@@ -452,9 +574,12 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         }
 
                         let helper = match method.as_str() {
-                            "get" => "rustMapGet",
-                            "insert" => "rustMapInsert",
-                            "remove" => "rustMapRemove",
+                            "get" => "\u{1}rustMapGet\u{1}",
+                            "insert" if receiver_kind.as_deref() == Some("BTreeMap") => {
+                                "\u{1}rustBTreeMapInsert\u{1}"
+                            }
+                            "insert" => "\u{1}rustMapInsert\u{1}",
+                            "remove" => "\u{1}rustMapRemove\u{1}",
                             _ => unreachable!(),
                         };
 
@@ -570,8 +695,26 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         Ok(format!("({receiver} ?? {default})"))
                     }
 
-                    "clone" if matches!(receiver_kind.as_deref(), Some("String" | "str")) => {
+                    "clone" if arguments.is_empty() && value_kind.has_value_identity() => {
                         Ok(receiver)
+                    }
+
+                    "clone"
+                        if receiver_kind.as_deref() == Some("Option")
+                            && element
+                                .as_ref()
+                                .is_some_and(RustOperand::has_value_identity) =>
+                    {
+                        Ok(receiver)
+                    }
+
+                    "clone"
+                        if receiver_kind.as_deref() == Some("Vec")
+                            && element
+                                .as_ref()
+                                .is_some_and(RustOperand::has_value_identity) =>
+                    {
+                        Ok(format!("\u{1}rustToVec\u{1}({receiver})"))
                     }
 
                     "split_once" if matches!(receiver_kind.as_deref(), Some("String" | "str")) => {
@@ -579,7 +722,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("split_once requires one separator".into());
                         }
 
-                        Ok(format!("rustSplitOnce({receiver}, {})", arguments[0]))
+                        Ok(format!(
+                            "\u{1}rustSplitOnce\u{1}({receiver}, {})",
+                            arguments[0]
+                        ))
                     }
 
                     "parse" if matches!(receiver_kind.as_deref(), Some("String" | "str")) => {
@@ -608,7 +754,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         let constructor = self.integer_constructor(&name, "value")?;
 
                         Ok(format!(
-                            "rustParseInteger({receiver}, {minimum}, {maximum}, (value) => {constructor})"
+                            "\u{1}rustParseInteger\u{1}({receiver}, {minimum}, {maximum}, (value) => {constructor})"
                         ))
                     }
 
@@ -617,7 +763,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("iterator skip requires one count".into());
                         }
 
-                        Ok(format!("rustSkip({receiver}, {})", arguments[0]))
+                        Ok(format!("\u{1}rustSkip\u{1}({receiver}, {})", arguments[0]))
                     }
 
                     "and_then" if receiver_kind.as_deref() == Some("Result") => {
@@ -625,7 +771,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Result::and_then requires one mapper".into());
                         }
 
-                        Ok(format!("rustAndThen({receiver}, {})", arguments[0]))
+                        Ok(format!(
+                            "\u{1}rustAndThen\u{1}({receiver}, {})",
+                            arguments[0]
+                        ))
                     }
 
                     "get" | "truncate" | "push" if receiver_kind.as_deref() == Some("Vec") => {
@@ -636,8 +785,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         let argument = &arguments[0];
 
                         Ok(match method.as_str() {
-                            "get" => format!("rustVecGet({receiver}, {argument})"),
-                            "truncate" => format!("rustVecTruncate({receiver}, {argument})"),
+                            "get" => format!("\u{1}rustVecGet\u{1}({receiver}, {argument})"),
+                            "truncate" => {
+                                format!("\u{1}rustVecTruncate\u{1}({receiver}, {argument})")
+                            }
                             "push" => format!("({receiver}.push({argument}), null)"),
                             _ => unreachable!(),
                         })
@@ -651,10 +802,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         }
 
                         Ok(match method.as_str() {
-                            "first" => format!("rustVecGet({receiver}, 0)"),
+                            "first" => format!("\u{1}rustVecGet\u{1}({receiver}, 0)"),
                             "last" => format!("({receiver}.at(-1) ?? null)"),
                             "pop" => format!("({receiver}.pop() ?? null)"),
-                            "clear" => format!("rustVecTruncate({receiver}, 0)"),
+                            "clear" => format!("\u{1}rustVecTruncate\u{1}({receiver}, 0)"),
                             "reverse" => format!("({receiver}.reverse(), null)"),
                             _ => unreachable!(),
                         })
@@ -666,9 +817,9 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         }
 
                         let helper = match method.as_str() {
-                            "take" => "rustTake",
-                            "any" => "rustAny",
-                            "all" => "rustAll",
+                            "take" => "\u{1}rustTake\u{1}",
+                            "any" => "\u{1}rustAny\u{1}",
+                            "all" => "\u{1}rustAll\u{1}",
                             _ => unreachable!(),
                         };
 
@@ -681,9 +832,9 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         }
 
                         let helper = if method == "count" {
-                            "rustCount"
+                            "\u{1}rustCount\u{1}"
                         } else {
-                            "rustNext"
+                            "\u{1}rustNext\u{1}"
                         };
 
                         Ok(format!("{helper}({receiver})"))
@@ -707,7 +858,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             }
                         }
 
-                        Ok(format!("rustIter({receiver})"))
+                        Ok(format!("\u{1}rustIter\u{1}({receiver})"))
                     }
 
                     "find" | "filter" if receiver_kind.as_deref() == Some("RustIterator") => {
@@ -716,9 +867,9 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         }
 
                         let helper = if method == "find" {
-                            "rustFind"
+                            "\u{1}rustFind\u{1}"
                         } else {
-                            "rustFilter"
+                            "\u{1}rustFilter\u{1}"
                         };
 
                         Ok(format!("{helper}({receiver}, {})", arguments[0]))
@@ -743,7 +894,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             }
                         }
 
-                        Ok(format!("rustCollect({receiver})"))
+                        Ok(format!("\u{1}rustCollect\u{1}({receiver})"))
                     }
 
                     "ok_or_else" if receiver_kind.as_deref() == Some("Option") => {
@@ -751,7 +902,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Option::ok_or_else requires one argument".into());
                         }
 
-                        Ok(format!("rustOkOrElse({receiver}, {})", arguments[0]))
+                        Ok(format!(
+                            "\u{1}rustOkOrElse\u{1}({receiver}, {})",
+                            arguments[0]
+                        ))
                     }
 
                     "unwrap_or_else" if receiver_kind.as_deref() == Some("Option") => {
@@ -760,7 +914,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         }
 
                         Ok(format!(
-                            "rustOptionUnwrapOrElse({receiver}, {})",
+                            "\u{1}rustOptionUnwrapOrElse\u{1}({receiver}, {})",
                             arguments[0]
                         ))
                     }
@@ -770,7 +924,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Option::and_then requires one argument".into());
                         }
 
-                        Ok(format!("rustOptionAndThen({receiver}, {})", arguments[0]))
+                        Ok(format!(
+                            "\u{1}rustOptionAndThen\u{1}({receiver}, {})",
+                            arguments[0]
+                        ))
                     }
 
                     "or_else" if receiver_kind.as_deref() == Some("Option") => {
@@ -778,7 +935,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Option::or_else requires one argument".into());
                         }
 
-                        Ok(format!("rustOptionOrElse({receiver}, {})", arguments[0]))
+                        Ok(format!(
+                            "\u{1}rustOptionOrElse\u{1}({receiver}, {})",
+                            arguments[0]
+                        ))
                     }
 
                     "filter" if receiver_kind.as_deref() == Some("Option") => {
@@ -786,7 +946,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Option::filter requires one argument".into());
                         }
 
-                        Ok(format!("rustOptionFilter({receiver}, {})", arguments[0]))
+                        Ok(format!(
+                            "\u{1}rustOptionFilter\u{1}({receiver}, {})",
+                            arguments[0]
+                        ))
                     }
 
                     "or" if receiver_kind.as_deref() == Some("Option") => {
@@ -794,7 +957,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Option::or requires one argument".into());
                         }
 
-                        Ok(format!("rustOptionOr({receiver}, {})", arguments[0]))
+                        Ok(format!(
+                            "\u{1}rustOptionOr\u{1}({receiver}, {})",
+                            arguments[0]
+                        ))
                     }
 
                     "unwrap_or_else" if receiver_kind.as_deref() == Some("Result") => {
@@ -803,7 +969,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         }
 
                         Ok(format!(
-                            "rustResultUnwrapOrElse({receiver}, {})",
+                            "\u{1}rustResultUnwrapOrElse\u{1}({receiver}, {})",
                             arguments[0]
                         ))
                     }
@@ -813,7 +979,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Result::or_else requires one argument".into());
                         }
 
-                        Ok(format!("rustResultOrElse({receiver}, {})", arguments[0]))
+                        Ok(format!(
+                            "\u{1}rustResultOrElse\u{1}({receiver}, {})",
+                            arguments[0]
+                        ))
                     }
 
                     "is_ok" | "is_err" if receiver_kind.as_deref() == Some("Result") => {
@@ -831,7 +1000,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Option::ok_or requires one error".into());
                         }
 
-                        Ok(format!("rustOkOr({receiver}, {})", arguments[0]))
+                        Ok(format!("\u{1}rustOkOr\u{1}({receiver}, {})", arguments[0]))
                     }
 
                     "map" if receiver_kind.as_deref() == Some("Option") => {
@@ -839,11 +1008,14 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Option::map requires one mapper".into());
                         }
 
-                        Ok(format!("rustOptionMap({receiver}, {})", arguments[0]))
+                        Ok(format!(
+                            "\u{1}rustOptionMap\u{1}({receiver}, {})",
+                            arguments[0]
+                        ))
                     }
 
                     "unwrap" if receiver_kind.as_deref() == Some("Option") => {
-                        Ok(format!("rustOptionUnwrap({receiver})"))
+                        Ok(format!("\u{1}rustOptionUnwrap\u{1}({receiver})"))
                     }
 
                     "unwrap_or" if receiver_kind.as_deref() == Some("Option") => {
@@ -851,42 +1023,85 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             return Err("Option::unwrap_or requires one value".into());
                         }
 
-                        Ok(format!("rustOptionUnwrapOr({receiver}, {})", arguments[0],))
+                        Ok(format!(
+                            "\u{1}rustOptionUnwrapOr\u{1}({receiver}, {})",
+                            arguments[0],
+                        ))
                     }
 
-                    "map_err" | "map" => {
+                    "map_err" | "map" if receiver_kind.as_deref() == Some("Result") => {
                         if arguments.len() != 1 {
                             return Err(format!("Rust {method} requires exactly one mapper").into());
                         }
 
                         let helper = if method == "map_err" {
-                            "rustMapErr"
+                            "\u{1}rustMapErr\u{1}"
                         } else {
-                            "rustMap"
+                            "\u{1}rustMap\u{1}"
                         };
 
                         Ok(format!("{helper}({receiver}, {})", arguments[0],))
                     }
 
-                    "unwrap" => Ok(format!("rustUnwrap({receiver})")),
+                    "unwrap" if receiver_kind.as_deref() == Some("Result") => {
+                        Ok(format!("\u{1}rustUnwrap\u{1}({receiver})"))
+                    }
 
-                    "unwrap_or" => {
+                    "unwrap_or" if receiver_kind.as_deref() == Some("Result") => {
                         if arguments.len() != 1 {
                             return Err("Rust unwrap_or requires one fallback".into());
                         }
 
-                        Ok(format!("rustUnwrapOr({receiver}, {})", arguments[0],))
+                        Ok(format!(
+                            "\u{1}rustUnwrapOr\u{1}({receiver}, {})",
+                            arguments[0],
+                        ))
                     }
 
-                    "as_bytes" => Ok(format!("new TextEncoder().encode({receiver})")),
+                    "as_bytes" if matches!(receiver_kind.as_deref(), Some("String" | "str")) => {
+                        Ok(format!("new TextEncoder().encode({receiver})"))
+                    }
 
-                    "to_vec" => Ok(format!("rustToVec({receiver})")),
+                    "to_vec"
+                        if receiver_kind.as_deref() == Some("Vec")
+                            && element
+                                .as_ref()
+                                .is_some_and(RustOperand::has_value_identity) =>
+                    {
+                        Ok(format!("\u{1}rustToVec\u{1}({receiver})"))
+                    }
 
-                    "ip" => Ok(format!("rustSocketAddrIp({receiver})")),
+                    "ip" if receiver_kind.as_deref() == Some("SocketAddr") => {
+                        Ok(format!("\u{1}rustSocketAddrIp\u{1}({receiver})"))
+                    }
 
-                    "is_loopback" => Ok(format!("rustIpIsLoopback({receiver})")),
+                    "is_loopback"
+                        if matches!(
+                            receiver_kind.as_deref(),
+                            Some("IpAddr" | "Ipv4Addr" | "Ipv6Addr")
+                        ) =>
+                    {
+                        Ok(format!("\u{1}rustIpIsLoopback\u{1}({receiver})"))
+                    }
 
-                    "len" => Ok(format!("rustLen({receiver})")),
+                    "len"
+                        if matches!(
+                            receiver_kind.as_deref(),
+                            Some(
+                                "Vec"
+                                    | "String"
+                                    | "str"
+                                    | "BTreeMap"
+                                    | "HashMap"
+                                    | "BTreeSet"
+                                    | "HashSet"
+                                    | "Bytes"
+                                    | "Utf8Bytes"
+                            )
+                        ) =>
+                    {
+                        Ok(format!("\u{1}rustLen\u{1}({receiver})"))
+                    }
 
                     "is_empty"
                         if matches!(
@@ -897,19 +1112,46 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         Ok(format!("({receiver}.size === 0)"))
                     }
 
-                    "is_empty" => Ok(format!("({receiver}.length === 0)")),
+                    "is_empty"
+                        if matches!(
+                            receiver_kind.as_deref(),
+                            Some("Vec" | "String" | "str" | "Bytes" | "Utf8Bytes")
+                        ) =>
+                    {
+                        Ok(format!("({receiver}.length === 0)"))
+                    }
 
-                    "is_some" => Ok(format!("({receiver} !== null)")),
+                    "is_some" if receiver_kind.as_deref() == Some("Option") => {
+                        Ok(format!("({receiver} !== null)"))
+                    }
 
-                    "is_none" => Ok(format!("({receiver} === null)")),
+                    "is_none" if receiver_kind.as_deref() == Some("Option") => {
+                        Ok(format!("({receiver} === null)"))
+                    }
 
-                    "to_string" | "to_owned" => Ok(format!("String({receiver})")),
+                    "to_string" if value_kind == RustOperand::Double => {
+                        Ok(format!("\u{1}rustDisplayFloat\u{1}({receiver})"))
+                    }
 
-                    _ => Ok(format!(
-                        "{receiver}.{}({})",
-                        str::method_name(&method,),
-                        arguments.join(", "),
-                    )),
+                    "to_string" if value_kind == RustOperand::Single => {
+                        Ok(format!("\u{1}rustDisplaySingle\u{1}({receiver})"))
+                    }
+
+                    "to_string"
+                        if value_kind.has_value_identity()
+                            && !matches!(value_kind, RustOperand::UnitEnum { .. }) =>
+                    {
+                        Ok(format!("String({receiver})"))
+                    }
+
+                    "to_owned" if value_kind.has_value_identity() => Ok(receiver),
+
+                    _ => self.runtime_method(
+                        receiver_kind.as_deref(),
+                        &method,
+                        &receiver,
+                        &arguments,
+                    ),
                 }
             }
 
@@ -918,10 +1160,25 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 self.expression(&awaited.base, indent,)?,
             )),
 
-            Expr::Try(tried) => Ok(format!(
-                "__rust_result.take({})",
-                self.expression(&tried.expr, indent,)?,
-            )),
+            Expr::Try(tried) => {
+                self.validate_propagation(&tried.expr)?;
+
+                let value = self.expression(&tried.expr, indent)?;
+
+                let boundary = match &self.boundary {
+                    Some(boundary) => boundary.clone(),
+
+                    None => {
+                        let boundary = self.identifiers.temporary("result");
+                        self.boundary = Some(boundary.clone());
+                        boundary
+                    }
+                };
+
+                self.propagations += 1;
+
+                Ok(format!("{boundary}.take({value})"))
+            }
 
             Expr::Field(field) => {
                 let base = self.expression(&field.base, indent)?;
@@ -932,7 +1189,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                          * Rust field names are part of the projected
                          * data shape. Do not silently camelCase them.
                          */
-                        let name = self.member_name(&field.base, &name.to_string());
+                        let name = self.member_name(&field.base, &name.to_string())?;
 
                         Ok(format!("{base}.{name}"))
                     }
@@ -942,6 +1199,8 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             }
 
             Expr::Binary(binary) => {
+                self.reject_dereferenced_target(binary)?;
+
                 if let Some(value) = self.integer_binary(binary, indent)? {
                     return Ok(value);
                 }
@@ -950,49 +1209,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     return Ok(value);
                 }
 
-                let operator = match binary.op {
-                    BinOp::Add(_) => "+",
-                    BinOp::Sub(_) => "-",
-                    BinOp::Mul(_) => "*",
-                    BinOp::Div(_) => "/",
-                    BinOp::Rem(_) => "%",
-                    BinOp::And(_) => "&&",
-                    BinOp::Or(_) => "||",
-                    BinOp::BitXor(_) => "^",
-                    BinOp::BitAnd(_) => "&",
-                    BinOp::BitOr(_) => "|",
-                    BinOp::Shl(_) => "<<",
-                    BinOp::Shr(_) => ">>",
-                    BinOp::Eq(_) => "===",
-                    BinOp::Ne(_) => "!==",
-                    BinOp::Lt(_) => "<",
-                    BinOp::Le(_) => "<=",
-                    BinOp::Gt(_) => ">",
-                    BinOp::Ge(_) => ">=",
-                    BinOp::AddAssign(_) => "+=",
-                    BinOp::SubAssign(_) => "-=",
-                    BinOp::MulAssign(_) => "*=",
-                    BinOp::DivAssign(_) => "/=",
-                    BinOp::RemAssign(_) => "%=",
-                    BinOp::BitXorAssign(_) => "^=",
-                    BinOp::BitAndAssign(_) => "&=",
-                    BinOp::BitOrAssign(_) => "|=",
-                    BinOp::ShlAssign(_) => "<<=",
-                    BinOp::ShrAssign(_) => ">>=",
-                    _ => {
-                        return Err(format!(
-                            "unsupported reachable Rust binary operator: {}",
-                            binary.op.to_token_stream(),
-                        )
-                        .into());
-                    }
-                };
-
-                Ok(format!(
-                    "({} {operator} {})",
-                    self.expression(&binary.left, indent,)?,
-                    self.expression(&binary.right, indent,)?,
-                ))
+                self.plain_binary(binary, indent)
             }
 
             Expr::Unary(unary) => {
@@ -1031,7 +1248,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             "bitwiseNot"
                         };
 
-                        return Ok(format!("{name}.{operation}({value})"));
+                        return Ok(format!("\u{1}{name}\u{1}.{operation}({value})"));
                     }
 
                     if name == "f32" && matches!(unary.op, UnOp::Neg(_)) {
@@ -1039,7 +1256,24 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                         let value = self.expression(&unary.expr, indent)?;
 
-                        return Ok(format!("f32.negate({value})"));
+                        return Ok(format!("\u{1}f32\u{1}.negate({value})"));
+                    }
+                }
+
+                if !matches!(unary.op, UnOp::Deref(_)) {
+                    let operand = self.expression_types.operand(&unary.expr);
+
+                    let supported = match unary.op {
+                        UnOp::Not(_) => operand == RustOperand::Boolean,
+                        _ => matches!(operand, RustOperand::Double | RustOperand::IntegerLiteral),
+                    };
+
+                    if !supported {
+                        return Err(format!(
+                            "cannot preserve the semantics of: {}",
+                            unary.to_token_stream()
+                        )
+                        .into());
                     }
                 }
 
@@ -1062,17 +1296,42 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
             Expr::Group(value) => self.expression(&value.expr, indent),
 
-            Expr::Reference(value) => self.expression(&value.expr, indent),
+            Expr::Reference(value) => {
+                if value.mutability.is_some()
+                    && self
+                        .expression_types
+                        .operand(&value.expr)
+                        .has_value_identity()
+                {
+                    return Err("mutable references to primitive values are not supported".into());
+                }
 
-            Expr::Assign(value) => Ok(format!(
-                "{} = {}",
-                self.expression(&value.left, indent,)?,
-                self.expression(&value.right, indent,)?,
-            )),
+                self.expression(&value.expr, indent)
+            }
+
+            Expr::Assign(value) => {
+                if matches!(value.left.as_ref(), Expr::Unary(unary) if matches!(unary.op, UnOp::Deref(_)))
+                {
+                    return Err("assignment through a reference is not supported".into());
+                }
+
+                let mut target = self.expression(&value.left, indent)?;
+
+                /* `rustIndex` reads an element: a target needs the position. */
+                if let Expr::Index(index) = value.left.as_ref() {
+                    target = format!(
+                        "{receiver}[\u{1}rustPosition\u{1}({receiver}, {})]",
+                        self.expression(&index.index, indent)?,
+                        receiver = self.expression(&index.expr, indent)?,
+                    );
+                }
+
+                Ok(format!("{target} = {}", self.value(&value.right, indent)?,))
+            }
 
             Expr::Return(value) => {
                 if let Some(value) = &value.expr {
-                    Ok(format!("return {}", self.expression(value, indent,)?,))
+                    Ok(format!("return {}", self.value(value, indent)?))
                 } else {
                     Ok("return".to_owned())
                 }
@@ -1096,7 +1355,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 let values = tuple
                     .elems
                     .iter()
-                    .map(|value| self.expression(value, indent))
+                    .map(|value| self.value(value, indent))
                     .collect::<Result<Vec<_>, _>>()?;
 
                 Ok(format!("[{}]", values.join(", "),))
@@ -1106,7 +1365,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 let values = array
                     .elems
                     .iter()
-                    .map(|value| self.expression(value, indent))
+                    .map(|value| self.value(value, indent))
                     .collect::<Result<Vec<_>, _>>()?;
 
                 Ok(format!("[{}]", values.join(", "),))
@@ -1115,16 +1374,17 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             Expr::Index(index) => {
                 let receiver = self.expression_types.infer(&index.expr);
 
-                if receiver.as_ref().and_then(syn::Type::type_name).as_deref() == Some("Vec") {
-                    return Ok(format!(
-                        "rustIndex({}, {})",
-                        self.expression(&index.expr, indent)?,
-                        self.expression(&index.index, indent)?,
-                    ));
+                if receiver
+                    .as_ref()
+                    .and_then(|ty| self.expression_types.std_name(ty))
+                    .as_deref()
+                    != Some("Vec")
+                {
+                    return Err("indexing is only supported on Rust sequences".into());
                 }
 
                 Ok(format!(
-                    "{}[{}]",
+                    "\u{1}rustIndex\u{1}({}, {})",
                     self.expression(&index.expr, indent)?,
                     self.expression(&index.index, indent)?,
                 ))
@@ -1138,17 +1398,13 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     );
                 }
 
-                let segments = structure
+                let last = structure
                     .path
                     .segments
-                    .iter()
-                    .map(|segment| segment.ident.to_string())
-                    .collect::<Vec<_>>();
-
-                let last = segments
                     .last()
                     .ok_or("Rust struct expression has no type")?
-                    .clone();
+                    .ident
+                    .to_string();
 
                 let fields = structure
                     .fields
@@ -1160,48 +1416,32 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             Member::Unnamed(index) => index.index.to_string(),
                         };
 
-                        let value = self.expression(&field.expr, indent)?;
+                        if name == "__proto__" {
+                            return Err("__proto__ cannot be a TypeScript field name".into());
+                        }
 
-                        Ok(format!("{name}: {value}"))
+                        let value = self.value(&field.expr, indent)?;
+
+                        Ok((name, value))
                     })
                     .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
 
-                /*
-                 * TransportError::MessageTooLarge {
-                 *     actual,
-                 *     maximum,
-                 * }
-                 *
-                 * =>
-                 *
-                 * {
-                 *   MessageTooLarge: {
-                 *     actual,
-                 *     maximum,
-                 *   },
-                 * }
-                 */
-                if segments.len() >= 2
-                    && segments
-                        .first()
-                        .map(|segment| segment != "Self")
-                        .unwrap_or(false)
-                {
-                    return Ok(format!("{{ {last}: {{ {} }} }}", fields.join(", "),));
+                if let Some((enumeration, variant)) = self.variant_of(&structure.path) {
+                    let representation = EnumRepresentation::new(enumeration)?;
+
+                    return representation.structure(representation.variant(&variant)?, &fields);
                 }
 
-                let typescript_type = if last == "Self" {
-                    self.owner
-                        .clone()
-                        .ok_or("Self struct expression used outside impl")?
-                } else {
-                    last
-                };
+                if !self.declares(&last) {
+                    return Err(format!("unresolved Rust structure: {last}").into());
+                }
 
-                Ok(format!(
-                    "new {typescript_type}({{ {} }})",
-                    fields.join(", "),
-                ))
+                let fields = fields
+                    .iter()
+                    .map(|(name, value)| format!("{name}: {value}"))
+                    .collect::<Vec<_>>();
+
+                Ok(format!("new \u{1}{last}\u{1}({{ {} }})", fields.join(", ")))
             }
 
             Expr::If(expression) => {
@@ -1209,12 +1449,16 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                     return Err("value-producing if requires an else branch".into());
                 }
 
+                Self::reject_escaping_flow(&Expr::If(expression.clone()))?;
+
                 let body = self.if_statement(expression, indent + 2, true)?;
 
                 Ok(format!("(() => {{\n{}{}}})()", body, " ".repeat(indent)))
             }
 
             Expr::Match(expression) => {
+                Self::reject_escaping_flow(&Expr::Match(expression.clone()))?;
+
                 let body = self.match_statement(expression, indent + 2, true)?;
 
                 Ok(format!("(() => {{\n{}{}}})()", body, " ".repeat(indent)))
@@ -1223,6 +1467,8 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             Expr::Closure(closure) => {
                 let bindings = self.expression_types.bindings();
                 let identifiers = self.identifiers.bindings();
+                let propagations = self.propagations;
+                let input = self.closure_input.take();
 
                 let parameters = closure
                     .inputs
@@ -1235,26 +1481,22 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                                 Pat::Tuple(tuple) if tuple.elems.is_empty()
                             )
                         {
-                            let source = format!("__rust_unused_{index}");
-                            Ok(self.identifiers.declare(
-                                &source,
-                                str::source_name(&source),
-                                "__rust_",
-                            ))
+                            Ok(self.identifiers.temporary("unused"))
                         } else {
-                            self.expression_types.bind(pattern, None);
+                            self.expression_types
+                                .bind(pattern, input.clone().filter(|_| index == 0));
 
                             self.pattern(pattern)
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
 
-                let body = self.expression(&closure.body, indent)?;
+                let body = self.value(&closure.body, indent)?;
 
                 self.expression_types.restore_bindings(bindings);
                 self.identifiers.restore_bindings(identifiers);
 
-                if body.contains("__rust_result.take(") {
+                if self.propagations != propagations {
                     return Err(
                         "question-mark propagation inside closures is not supported yet".into(),
                     );
@@ -1296,7 +1538,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                     let operation = if integer { "castInteger" } else { "castFloat" };
 
-                    return Ok(format!("f32.{operation}({value})"));
+                    return Ok(format!("\u{1}f32\u{1}.{operation}({value})"));
                 }
 
                 if !RustInteger::names_integer_type(&destination) {
@@ -1322,10 +1564,12 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                 let value = self.expression(&cast.expr, indent)?;
 
-                Ok(format!("{destination}.{operation}({value})"))
+                Ok(format!("\u{1}{destination}\u{1}.{operation}({value})"))
             }
 
             Expr::Block(block) => {
+                Self::reject_escaping_flow(&Expr::Block(block.clone()))?;
+
                 let body = self.block(&block.block, indent + 2)?;
 
                 Ok(format!("(() => {{\n{}{}}})()", body, " ".repeat(indent),))
@@ -1355,7 +1599,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         {
             let value = self.expression(&pattern.expr, indent)?;
             let inferred = self.expression_types.infer(&pattern.expr);
-            let temporary = self.temporary("if_let");
+            let temporary = self.identifiers.temporary("if_let");
 
             let (condition, declarations, _) =
                 self.match_pattern(&pattern.pat, &temporary, indent)?;
@@ -1420,7 +1664,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 }
 
                 alternate => {
-                    let value = self.expression(alternate, indent + 2)?;
+                    let value = self.value(alternate, indent + 2)?;
 
                     output.push_str(" else {\n");
 
@@ -1449,7 +1693,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         let pad = " ".repeat(indent);
         let inferred = self.expression_types.infer(value);
         let value_expression = self.expression(value, indent)?;
-        let temporary = self.temporary("let_else");
+        let temporary = self.identifiers.temporary("let_else");
 
         let diverge_expression = match diverge {
             Expr::Block(block) => self.block_with_tail(&block.block, indent + 2, false)?,
@@ -1497,8 +1741,20 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         let receiver = self.expression_types.infer(&expression.expr);
         let value = self.expression(&expression.expr, indent)?;
 
-        let iterable = match receiver.as_ref().and_then(syn::Type::type_name).as_deref() {
-            Some("BTreeMap") => format!("rustBTreeEntries({value})"),
+        if matches!(expression.expr.as_ref(), Expr::Reference(reference) if reference.mutability.is_some())
+            && inferred
+                .as_ref()
+                .is_some_and(|ty| self.expression_types.operand_of(ty).has_value_identity())
+        {
+            return Err("mutable iteration requires object-backed Rust elements".into());
+        }
+
+        let iterable = match receiver
+            .as_ref()
+            .and_then(|ty| self.expression_types.std_name(ty))
+            .as_deref()
+        {
+            Some("BTreeMap") => format!("\u{1}rustBTreeEntries\u{1}({value})"),
 
             Some("HashMap" | "Vec" | "RustIterator") => value,
 
@@ -1544,7 +1800,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         let value = self.expression(&expression.expr, indent)?;
 
-        let temporary = self.temporary("match");
+        let temporary = self.identifiers.temporary("match");
 
         let mut output = format!("{pad}const {temporary} = {value};\n");
 
@@ -1553,7 +1809,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             .iter()
             .any(|arm| matches!(&arm.pat, Pat::Guard(_)));
         let selected = if guarded {
-            let selected = self.temporary("match_selected");
+            let selected = self.identifiers.temporary("match_selected");
             output.push_str(&format!("{pad}let {selected} = false;\n"));
             Some(selected)
         } else {
@@ -1624,7 +1880,11 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                 }
 
                 body => {
-                    let value = self.expression(body, body_indent)?;
+                    let value = if return_tail {
+                        self.value(body, body_indent)?
+                    } else {
+                        self.expression(body, body_indent)?
+                    };
                     let body_pad = " ".repeat(body_indent);
 
                     if return_tail
@@ -1653,16 +1913,16 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         if selected.is_some() {
             if return_tail {
                 output.push_str(&format!(
-                    "{pad}throw new Error(\"non-exhaustive Rust match\");\n"
+                    "{pad}throw new globalThis.Error(\"non-exhaustive Rust match\");\n"
                 ));
             } else if let Some(selected) = &selected {
                 output.push_str(&format!(
-                    "{pad}if (!{selected}) {{ throw new Error(\"non-exhaustive Rust match\"); }}\n"
+                    "{pad}if (!{selected}) {{ throw new globalThis.Error(\"non-exhaustive Rust match\"); }}\n"
                 ));
             }
         } else if !has_wildcard && !first {
             output.push_str(&format!(
-                "{pad}else {{ throw new Error(\"non-exhaustive Rust match\"); }}\n"
+                "{pad}else {{ throw new globalThis.Error(\"non-exhaustive Rust match\"); }}\n"
             ));
         }
 
@@ -1688,26 +1948,18 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             }
 
             Pat::Path(path) => {
-                let variant = path
-                    .path
-                    .segments
-                    .last()
-                    .ok_or("match path has no variant")?
-                    .ident
-                    .to_string();
+                let (enumeration, variant) = self
+                    .variant_of(&path.path)
+                    .ok_or("unsupported reachable Rust match pattern")?;
 
-                Ok((format!("{value} === {variant:?}"), Vec::new(), false))
+                let representation = EnumRepresentation::new(enumeration)?;
+                let condition =
+                    representation.condition(representation.variant(&variant)?, value)?;
+
+                Ok((condition, Vec::new(), false))
             }
 
             Pat::TupleStruct(tuple) => {
-                let variant = tuple
-                    .path
-                    .segments
-                    .last()
-                    .ok_or("tuple-struct match pattern has no variant")?
-                    .ident
-                    .to_string();
-
                 if tuple.elems.len() != 1 {
                     return Err(
                         "tuple enum match variants with more than one field require dedicated transpilation"
@@ -1717,24 +1969,35 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                 let field = tuple.elems.first().expect("one tuple field");
 
-                let condition = if variant == "Some" {
-                    format!("{value} !== null")
-                } else {
-                    format!(
-                        "typeof {value} === \"object\" && {value} !== null && {variant:?} in {value}"
-                    )
+                let (condition, source) = match self.variant_of(&tuple.path) {
+                    Some((enumeration, variant)) => {
+                        let representation = EnumRepresentation::new(enumeration)?;
+                        let variant = representation.variant(&variant)?;
+
+                        (
+                            representation.condition(variant, value)?,
+                            representation.payload(variant, value)?,
+                        )
+                    }
+
+                    None => match tuple.path.get_ident().map(ToString::to_string).as_deref() {
+                        Some("Some") => (format!("{value} !== null"), value.to_owned()),
+
+                        Some(variant @ ("Ok" | "Err")) => (
+                            format!(
+                                "typeof {value} === \"object\" && {value} !== null && {variant:?} in {value}"
+                            ),
+                            format!("{value}.{variant}"),
+                        ),
+
+                        _ => return Err("unresolved tuple-struct match pattern".into()),
+                    },
                 };
 
                 let mut bindings = Vec::new();
 
                 if !matches!(field, Pat::Wild(_)) {
                     let binding = self.pattern(field)?;
-
-                    let source = if variant == "Some" {
-                        value.to_owned()
-                    } else {
-                        format!("{value}.{variant}")
-                    };
 
                     bindings.push(format!("const {binding} = {source};"));
                 }
@@ -1785,35 +2048,385 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             })
     }
 
-    fn temporary(&mut self, prefix: &str) -> String {
-        let index = self.temporary_index;
-
-        self.temporary_index += 1;
-
-        format!("__rust_{prefix}_{index}")
-    }
-
     fn argument(&mut self, expression: &Expr, indent: usize) -> Result<String, Box<dyn Error>> {
         if let Expr::Path(path) = expression
-            && let Some(syn::Fields::Unnamed(fields)) =
-                self.expression_types.variant_fields(&path.path)
+            && let Some((enumeration, variant)) = self.variant_of(&path.path)
         {
-            if fields.unnamed.len() != 1 {
-                return Err("unsupported enum constructor callback arity".into());
+            let representation = EnumRepresentation::new(enumeration)?;
+            let variant = representation.variant(&variant)?;
+
+            if matches!(variant.fields, syn::Fields::Unnamed(_)) {
+                if variant.fields.len() != 1 {
+                    return Err("unsupported enum constructor callback arity".into());
+                }
+
+                let value = representation.tuple(variant, &["value".to_owned()])?;
+
+                return Ok(format!("(value) => ({value})"));
             }
-
-            let variant = path
-                .path
-                .segments
-                .last()
-                .ok_or("enum constructor has no name")?
-                .ident
-                .to_string();
-
-            return Ok(format!("(value) => ({{ {variant}: value }})"));
         }
 
-        self.expression(expression, indent)
+        self.value(expression, indent)
+    }
+
+    /* The enum of the crate and the variant that a path names. */
+    fn variant_of(&self, path: &syn::Path) -> Option<(&'a syn::ItemEnum, String)> {
+        self.expression_types.variant_fields(path)?;
+
+        let mut segments = path.segments.iter().rev();
+        let variant = segments.next()?.ident.to_string();
+        let name = segments.next()?.ident.to_string();
+
+        let name = if name == "Self" {
+            self.owner.clone()?
+        } else {
+            name
+        };
+
+        self.expression_types
+            .items()
+            .iter()
+            .find_map(|item| match item {
+                Item::Enum(enumeration) if enumeration.ident == name.as_str() => Some(enumeration),
+                _ => None,
+            })
+            .map(|enumeration| (enumeration, variant))
+    }
+
+    fn declares(&self, name: &str) -> bool {
+        self.expression_types.items().iter().any(|item| match item {
+            Item::Struct(item) => item.ident == name,
+            Item::Enum(item) => item.ident == name,
+            _ => false,
+        })
+    }
+
+    fn declared_method(
+        &self,
+        owner: &str,
+        method: &str,
+        receiver_expression: &Expr,
+        receiver: String,
+        arguments: &[String],
+    ) -> Result<String, Box<dyn Error>> {
+        let is_structure = self
+            .expression_types
+            .items()
+            .iter()
+            .any(|item| matches!(item, Item::Struct(item) if item.ident == owner));
+
+        if self.expression_types.has_inherent_method(owner, method) {
+            if !is_structure {
+                return Err(
+                    format!("methods on Rust enums are not supported: {owner}::{method}").into(),
+                );
+            }
+
+            return Ok(format!("{receiver}.{method}({})", arguments.join(", ")));
+        }
+
+        let operand = self.expression_types.operand(receiver_expression);
+
+        if method == "clone" && matches!(operand, RustOperand::UnitEnum { .. }) {
+            return Ok(receiver);
+        }
+
+        Err(format!("unsupported method on Rust type: {owner}::{method}").into())
+    }
+
+    /* Methods of the runtime types keep the names their JavaScript API uses. */
+    fn runtime_method(
+        &self,
+        receiver_kind: Option<&str>,
+        method: &str,
+        receiver: &str,
+        arguments: &[String],
+    ) -> Result<String, Box<dyn Error>> {
+        let runtime_receiver = matches!(
+            receiver_kind,
+            None | Some("TcpListener" | "TcpStream" | "WebSocketStream")
+        );
+
+        let name = match method {
+            "accept" | "close" | "next" | "send" => Some(method),
+            "local_addr" => Some("localAddr"),
+            _ => None,
+        };
+
+        match name {
+            Some(name) if runtime_receiver => {
+                Ok(format!("{receiver}.{name}({})", arguments.join(", ")))
+            }
+
+            _ => Err(format!(
+                "unsupported Rust method: {}::{method}",
+                receiver_kind.unwrap_or("unresolved type")
+            )
+            .into()),
+        }
+    }
+
+    fn closure_input_of(
+        &self,
+        receiver: Option<&Type>,
+        receiver_kind: Option<&str>,
+        method: &str,
+    ) -> Option<Type> {
+        let argument = match (receiver_kind?, method) {
+            ("Option", "map" | "and_then" | "filter")
+            | ("RustIterator", "filter" | "find" | "any" | "all")
+            | ("Result", "map" | "and_then") => 0,
+            ("Result", "map_err" | "or_else" | "unwrap_or_else") => 1,
+            _ => return None,
+        };
+
+        receiver?.type_argument(argument)
+    }
+
+    fn validate_mapped_option(&self, call: &Expr) -> Result<(), Box<dyn Error>> {
+        let payload = self
+            .expression_types
+            .infer(call)
+            .and_then(|ty| ty.type_argument(0))
+            .ok_or("cannot determine the Option::map result type")?;
+
+        self.type_transpiler.validate_option_payload(&payload)
+    }
+
+    /* `?` returns the error unchanged: a From conversion cannot be honored. */
+    fn validate_propagation(&self, value: &Expr) -> Result<(), Box<dyn Error>> {
+        let expected = self
+            .resolved_return_type()
+            .ok_or("question-mark propagation requires Option or Result")?;
+
+        let inner = self
+            .expression_types
+            .infer(value)
+            .and_then(|ty| self.expression_types.canonical(&ty))
+            .ok_or_else(|| {
+                format!(
+                    "cannot determine the type propagated by the question mark: {}",
+                    value.to_token_stream()
+                )
+            })?;
+
+        let kind = self.expression_types.std_name(&inner);
+
+        match self.expression_types.std_name(&expected).as_deref() {
+            Some("Option") if kind.as_deref() == Some("Option") => Ok(()),
+
+            Some("Result") if kind.as_deref() == Some("Result") => {
+                let error = |ty: &Type| {
+                    ty.type_argument(1)
+                        .map(|error| error.to_token_stream().to_string())
+                };
+
+                if error(&expected).is_none() || error(&expected) != error(&inner) {
+                    return Err(format!(
+                        "question-mark error conversion is not supported: {}",
+                        value.to_token_stream()
+                    )
+                    .into());
+                }
+
+                Ok(())
+            }
+
+            _ => Err("unsupported question-mark propagation".into()),
+        }
+    }
+
+    /* The return type with its aliases expanded. */
+    pub(crate) fn resolved_return_type(&self) -> Option<Type> {
+        self.expression_types.canonical(self.return_type.as_ref()?)
+    }
+
+    /*
+     * A value stored or returned. Rust copies a composite Copy place, where
+     * JavaScript would share it.
+     */
+    fn value(&mut self, expression: &Expr, indent: usize) -> Result<String, Box<dyn Error>> {
+        let output = self.expression(expression, indent)?;
+
+        if !self.is_owned_place(expression) {
+            return Ok(output);
+        }
+
+        match self.expression_types.infer(expression) {
+            Some(ty)
+                if !matches!(ty, Type::Reference(_))
+                    && self.expression_types.is_copy_composite(&ty) =>
+            {
+                if self.expression_types.is_shallow_copyable(&ty) {
+                    return Ok(format!("[...{output}]"));
+                }
+
+                Err(format!(
+                    "implicit copy of a composite Rust value would alias it: {}",
+                    expression.to_token_stream()
+                )
+                .into())
+            }
+
+            _ => Ok(output),
+        }
+    }
+
+    fn is_owned_place(&self, expression: &Expr) -> bool {
+        match expression {
+            Expr::Paren(value) => self.is_owned_place(&value.expr),
+            Expr::Group(value) => self.is_owned_place(&value.expr),
+            Expr::Field(_) | Expr::Index(_) => true,
+            Expr::Unary(unary) => matches!(unary.op, UnOp::Deref(_)),
+            Expr::Path(path) => path.path.get_ident().is_some_and(|name| {
+                self.identifiers.binding(&name.to_string()).is_some()
+                    || (name == "self" && self.owns_receiver)
+            }),
+            _ => false,
+        }
+    }
+
+    fn reject_dereferenced_target(&self, binary: &syn::ExprBinary) -> Result<(), Box<dyn Error>> {
+        if matches!(
+            binary.op,
+            BinOp::AddAssign(_)
+                | BinOp::SubAssign(_)
+                | BinOp::MulAssign(_)
+                | BinOp::DivAssign(_)
+                | BinOp::RemAssign(_)
+                | BinOp::BitAndAssign(_)
+                | BinOp::BitOrAssign(_)
+                | BinOp::BitXorAssign(_)
+                | BinOp::ShlAssign(_)
+                | BinOp::ShrAssign(_)
+        ) && matches!(binary.left.as_ref(), Expr::Unary(unary) if matches!(unary.op, UnOp::Deref(_)))
+        {
+            return Err("assignment through a reference is not supported".into());
+        }
+
+        Ok(())
+    }
+
+    /* A value block becomes a closure, which `return` and loops cannot leave. */
+    fn reject_escaping_flow(expression: &Expr) -> Result<(), Box<dyn Error>> {
+        if EscapingFlow::contains(expression) {
+            return Err(
+                "return, break or continue inside a value expression is not supported".into(),
+            );
+        }
+
+        Ok(())
+    }
+
+    /* Operators that are neither integer nor f32 arithmetic. */
+    fn plain_binary(
+        &mut self,
+        binary: &syn::ExprBinary,
+        indent: usize,
+    ) -> Result<String, Box<dyn Error>> {
+        let left = self.expression_types.operand(&binary.left);
+        let right = self.expression_types.operand(&binary.right);
+        let either = |operand: RustOperand| left == operand || right == operand;
+        let composite = left.is_composite() || right.is_composite();
+        let comparable = left.has_value_identity() || right.has_value_identity();
+
+        let unsupported = || -> Box<dyn Error> {
+            format!(
+                "cannot preserve the semantics of: {}",
+                binary.to_token_stream()
+            )
+            .into()
+        };
+
+        let mut ordered_text = false;
+
+        let operator = match binary.op {
+            BinOp::And(_) => "&&",
+            BinOp::Or(_) => "||",
+
+            BinOp::Eq(_) | BinOp::Ne(_) => {
+                let none = either(RustOperand::None);
+
+                if !none && (composite || !comparable) {
+                    return Err(unsupported());
+                }
+
+                if matches!(binary.op, BinOp::Eq(_)) {
+                    "==="
+                } else {
+                    "!=="
+                }
+            }
+
+            BinOp::Lt(_) | BinOp::Le(_) | BinOp::Gt(_) | BinOp::Ge(_) => {
+                ordered_text = either(RustOperand::Text);
+
+                if composite
+                    || !(ordered_text
+                        || either(RustOperand::Boolean)
+                        || either(RustOperand::Double)
+                        || either(RustOperand::Single))
+                {
+                    return Err(unsupported());
+                }
+
+                match binary.op {
+                    BinOp::Lt(_) => "<",
+                    BinOp::Le(_) => "<=",
+                    BinOp::Gt(_) => ">",
+                    _ => ">=",
+                }
+            }
+
+            BinOp::Add(_) | BinOp::AddAssign(_) => {
+                if composite || !(either(RustOperand::Double) || either(RustOperand::Text)) {
+                    return Err(unsupported());
+                }
+
+                if matches!(binary.op, BinOp::Add(_)) {
+                    "+"
+                } else {
+                    "+="
+                }
+            }
+
+            BinOp::Sub(_)
+            | BinOp::Mul(_)
+            | BinOp::Div(_)
+            | BinOp::Rem(_)
+            | BinOp::SubAssign(_)
+            | BinOp::MulAssign(_)
+            | BinOp::DivAssign(_)
+            | BinOp::RemAssign(_) => {
+                if composite || !either(RustOperand::Double) {
+                    return Err(unsupported());
+                }
+
+                match binary.op {
+                    BinOp::Sub(_) => "-",
+                    BinOp::Mul(_) => "*",
+                    BinOp::Div(_) => "/",
+                    BinOp::Rem(_) => "%",
+                    BinOp::SubAssign(_) => "-=",
+                    BinOp::MulAssign(_) => "*=",
+                    BinOp::DivAssign(_) => "/=",
+                    _ => "%=",
+                }
+            }
+
+            _ => return Err(unsupported()),
+        };
+
+        let left = self.expression(&binary.left, indent)?;
+        let right = self.expression(&binary.right, indent)?;
+
+        if ordered_text {
+            return Ok(format!(
+                "(\u{1}rustCompareStrings\u{1}({left}, {right}) {operator} 0)"
+            ));
+        }
+
+        Ok(format!("({left} {operator} {right})"))
     }
 
     fn integer_constructor(&mut self, name: &str, value: &str) -> Result<String, Box<dyn Error>> {
@@ -1822,7 +2435,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         self.numeric_types.insert(numeric_type);
 
-        Ok(format!("{name}.fromInteger({value})"))
+        Ok(format!("\u{1}{name}\u{1}.fromInteger({value})"))
     }
 
     fn integer_operand(
@@ -1915,18 +2528,18 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         let right = self.expression(&binary.right, indent)?;
 
         let left = if left_type.is_none() {
-            format!("f32.castFloat({left})")
+            format!("\u{1}f32\u{1}.castFloat({left})")
         } else {
             left
         };
 
         let right = if right_type.is_none() {
-            format!("f32.castFloat({right})")
+            format!("\u{1}f32\u{1}.castFloat({right})")
         } else {
             right
         };
 
-        let value = format!("f32.arithmetic({left}, {right}, {operator:?})");
+        let value = format!("\u{1}f32\u{1}.arithmetic({left}, {right}, {operator:?})");
 
         if assignment {
             let supported_target = match binary.left.as_ref() {
@@ -2048,7 +2661,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
         if comparison {
             return Ok(Some(format!(
-                "({name}.compare({left}, {right}) {operator} 0)"
+                "(\u{1}{name}\u{1}.compare({left}, {right}) {operator} 0)"
             )));
         }
 
@@ -2058,7 +2671,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             _ => "arithmetic",
         };
 
-        let value = format!("{name}.{operation}({left}, {right}, {operator:?})");
+        let value = format!("\u{1}{name}\u{1}.{operation}({left}, {right}, {operator:?})");
 
         if assignment {
             let supported_target = match binary.left.as_ref() {
@@ -2084,6 +2697,40 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         Ok(Some(value))
     }
 
+    fn unit_value(&self, name: &str) -> Option<String> {
+        let items = self.expression_types.items();
+
+        let structure = items.iter().find_map(|item| match item {
+            Item::Struct(structure)
+                if structure.ident == name && matches!(structure.fields, syn::Fields::Unit) =>
+            {
+                Some(structure)
+            }
+
+            _ => None,
+        })?;
+
+        let members = RustTypeMembers::from_items(items, name);
+
+        if !members.methods().is_empty() {
+            let reachable = RustReachability::analyse(items);
+
+            if members
+                .methods()
+                .iter()
+                .any(|method| reachable.contains_method(name, method))
+            {
+                return Some(format!("new \u{1}{name}\u{1}()"));
+            }
+        }
+
+        if SerdeAttributes::has_serialized_representation(&structure.attrs) {
+            Some("null".to_owned())
+        } else {
+            Some("({})".to_owned())
+        }
+    }
+
     fn path(&self, expression: &syn::ExprPath) -> Result<String, Box<dyn Error>> {
         let segments = expression
             .path
@@ -2092,79 +2739,74 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             .map(|segment| segment.ident.to_string())
             .collect::<Vec<_>>();
 
-        if segments.is_empty() {
-            return Err("empty Rust path expression".into());
-        }
+        let unresolved = || -> Box<dyn Error> {
+            format!("unresolved Rust path: {}", segments.join("::")).into()
+        };
 
-        if segments.len() == 1 {
-            if let Some(binding) = self.identifiers.binding(&segments[0]) {
+        let (last, parents) = segments.split_last().ok_or("empty Rust path expression")?;
+
+        let Some(owner) = parents.last() else {
+            if let Some(binding) = self.identifiers.binding(last) {
                 return Ok(binding.to_owned());
             }
 
-            return Ok(match segments[0].as_str() {
+            if let Some(value) = self.unit_value(last) {
+                return Ok(value);
+            }
+
+            return Ok(match last.as_str() {
                 "self" => "this".to_owned(),
-
                 "None" => "null".to_owned(),
-
-                "timeout" => "rustTimeout".to_owned(),
-
-                "accept_async_with_config" => "acceptWebSocketWithConfig".to_owned(),
-
-                other => other.to_owned(),
+                "Some" | "Ok" | "Err" => last.to_owned(),
+                "timeout" => "\u{1}rustTimeout\u{1}".to_owned(),
+                "accept_async_with_config" => "\u{1}acceptWebSocketWithConfig\u{1}".to_owned(),
+                _ => return Err(unresolved()),
             });
+        };
+
+        if self.declares(owner) {
+            let name = str::source_name(last);
+
+            let derived = name == "default"
+                && self.expression_types.items().iter().any(|item| {
+                    matches!(item, Item::Struct(item)
+                        if item.ident == owner.as_str()
+                            && item.derives_default().unwrap_or(false))
+                });
+
+            if !derived && !self.expression_types.has_inherent_method(owner, name) {
+                return Err(unresolved());
+            }
+
+            return Ok(format!("\u{1}{owner}\u{1}.{name}"));
         }
 
-        if segments[0] == "Self" {
-            let owner = self.owner.as_deref().ok_or("Self used outside an impl")?;
+        let external = matches!(
+            segments[0].as_str(),
+            "std" | "core" | "tokio" | "tokio_tungstenite" | "tungstenite" | "bytes"
+        );
 
-            return Ok(format!("{owner}.{}", str::method_name(&segments[1],),));
+        if segments.len() > 2 && !external {
+            return Err(unresolved());
         }
 
-        match segments.join("::").as_str() {
-            "ExitCode::SUCCESS" | "std::process::ExitCode::SUCCESS" => {
-                return Ok("0".to_owned());
+        Ok(match (owner.as_str(), last.as_str()) {
+            ("ExitCode", "SUCCESS") => "0",
+            ("ExitCode", "FAILURE") => "1",
+            ("Ipv4Addr", "LOCALHOST") => "\"127.0.0.1\"",
+            ("Ipv6Addr", "LOCALHOST") => "\"::1\"",
+            ("SocketAddr", "new") => "\u{1}rustSocketAddrNew\u{1}",
+            ("TcpListener", "bind") => "\u{1}NodeTcpListener\u{1}.bind",
+            ("WebSocketConfig", "default") => "\u{1}NodeWebSocketConfig\u{1}.default",
+            ("Bytes", "from") => "\u{1}bytesFrom\u{1}",
+            ("Utf8Bytes", "from") => "\u{1}utf8BytesFrom\u{1}",
+            ("time", "timeout") if external => "\u{1}rustTimeout\u{1}",
+            ("tokio_tungstenite", "accept_async_with_config") => {
+                "\u{1}acceptWebSocketWithConfig\u{1}"
             }
-
-            "ExitCode::FAILURE" | "std::process::ExitCode::FAILURE" => {
-                return Ok("1".to_owned());
-            }
-
-            "Ipv4Addr::LOCALHOST" | "std::net::Ipv4Addr::LOCALHOST" => {
-                return Ok("\"127.0.0.1\"".to_owned());
-            }
-
-            "Ipv6Addr::LOCALHOST" | "std::net::Ipv6Addr::LOCALHOST" => {
-                return Ok("\"::1\"".to_owned());
-            }
-
-            "SocketAddr::new" | "std::net::SocketAddr::new" => {
-                return Ok("rustSocketAddrNew".to_owned());
-            }
-
-            "TcpListener::bind" => {
-                return Ok("NodeTcpListener.bind".to_owned());
-            }
-
-            "WebSocketConfig::default" => {
-                return Ok("NodeWebSocketConfig.default".to_owned());
-            }
-
-            "Bytes::from" => {
-                return Ok("bytesFrom".to_owned());
-            }
-
-            "Utf8Bytes::from" => {
-                return Ok("utf8BytesFrom".to_owned());
-            }
-
-            _ => {}
+            _ => return Err(unresolved()),
         }
-
-        Ok(segments
-            .iter()
-            .map(|segment| str::method_name(segment))
-            .collect::<Vec<_>>()
-            .join("."))
+        .to_owned())
     }
 
     fn macro_expression(&mut self, mac: &syn::Macro) -> Result<String, Box<dyn Error>> {
@@ -2180,7 +2822,7 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             "println" | "eprintln" => self.print_expression(mac, name == "eprintln"),
 
             "panic" | "todo" | "unreachable" => {
-                Ok("(() => { throw new Error(\"Rust panic\"); })()".to_owned())
+                Ok("(() => { throw new globalThis.Error(\"Rust panic\"); })()".to_owned())
             }
 
             _ => Err(format!("unsupported reachable Rust macro: {name}!").into()),
@@ -2269,9 +2911,38 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                         syn::parse_quote!(#identifier)
                     };
 
+                    let debug = specification == "?";
+                    let operand = self.expression_types.operand(&expression);
                     let value = self.expression(&expression, 0)?;
 
-                    fragments.push(format!("String({value})"));
+                    fragments.push(match operand {
+                        RustOperand::Text if debug => format!("JSON.stringify({value})"),
+                        RustOperand::Double if debug => {
+                            format!("\u{1}rustDebugFloat\u{1}({value})")
+                        }
+                        RustOperand::Double => {
+                            format!("\u{1}rustDisplayFloat\u{1}({value})")
+                        }
+                        RustOperand::Single if debug => {
+                            format!("\u{1}rustDebugSingle\u{1}({value})")
+                        }
+                        RustOperand::Single => {
+                            format!("\u{1}rustDisplaySingle\u{1}({value})")
+                        }
+                        RustOperand::UnitEnum { renamed: false } if debug => {
+                            format!("String({value})")
+                        }
+                        RustOperand::UnitEnum { .. } | RustOperand::Composite => {
+                            return Err(
+                                "formatting this Rust value requires its trait implementation"
+                                    .into(),
+                            );
+                        }
+                        RustOperand::Unknown | RustOperand::None => {
+                            return Err("cannot determine the type of a formatted value".into());
+                        }
+                        _ => format!("String({value})"),
+                    });
                 }
 
                 '}' => return Err("unmatched format closing brace".into()),
@@ -2292,18 +2963,20 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
     fn pattern(&mut self, pattern: &Pat) -> Result<String, Box<dyn Error>> {
         match pattern {
             Pat::Ident(value) => {
+                if value.by_ref.is_some() && value.mutability.is_some() {
+                    return Err("mutable reference bindings are not supported".into());
+                }
+
                 if value.subpat.is_some() {
                     return Err("binding with a subpattern requires dedicated transpilation".into());
                 }
 
                 let source = value.ident.to_string();
-                Ok(self
-                    .identifiers
-                    .declare(&source, str::source_name(&source), "__rust_"))
+                Ok(self.identifiers.declare(&source, str::source_name(&source)))
             }
 
             Pat::Wild(_) => {
-                let name = self.temporary("unused");
+                let name = self.identifiers.temporary("unused");
 
                 Ok(name)
             }
@@ -2330,14 +3003,45 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
         }
     }
 
-    fn member_name(&self, receiver: &Expr, name: &str) -> String {
-        match self.expression_types.type_name_of(receiver) {
-            Some(owner) => self
-                .expression_types
-                .items()
-                .typescript_field_name(&owner, name),
+    /* A class keeps its field names; a serialized data type uses serde's. */
+    fn member_name(&self, receiver: &Expr, name: &str) -> Result<String, Box<dyn Error>> {
+        let Some(owner) = self.expression_types.type_name_of(receiver) else {
+            return Ok(str::source_name(name).to_owned());
+        };
 
-            None => str::source_name(name).to_owned(),
+        let items = self.expression_types.items();
+
+        let data = items.iter().find_map(|item| match item {
+            Item::Struct(structure)
+                if structure.ident == owner.as_str()
+                    && SerdeAttributes::has_serialized_representation(&structure.attrs)
+                    && RustTypeMembers::from_items(items, &owner)
+                        .methods()
+                        .is_empty() =>
+            {
+                Some(structure)
+            }
+
+            _ => None,
+        });
+
+        let Some(structure) = data else {
+            return Ok(items.typescript_field_name(&owner, name));
+        };
+
+        let field = structure
+            .fields
+            .iter()
+            .find(|field| field.ident.as_ref().is_some_and(|ident| ident == name))
+            .ok_or_else(|| format!("unknown field: {owner}::{name}"))?;
+
+        let attributes = SerdeAttributes::parse(&field.attrs)?;
+
+        if attributes.skipped() {
+            return Err(format!("skipped field has no TypeScript value: {owner}::{name}").into());
         }
+
+        attributes
+            .serialized_field_name(name, SerdeAttributes::parse(&structure.attrs)?.rename_all())
     }
 }

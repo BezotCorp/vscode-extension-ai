@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     error::Error,
     fs,
     io::ErrorKind,
@@ -307,7 +307,33 @@ impl GeneratedDirectory {
         &self.dependencies
     }
 
+    /* The files written together must not replace one another. */
+    fn validate_projections(&self) -> Result<(), Box<dyn Error>> {
+        let mut entries = BTreeSet::new();
+
+        /* A validation projection may replace a projection of the same path. */
+        for projections in [&self.projections, &self.validation_projections] {
+            let mut listed = BTreeSet::new();
+
+            for projection in projections {
+                self.validate_generated_name(projection.relative_path())?;
+
+                let entry = projection.relative_path().manifest_entry();
+
+                if !listed.insert(entry.clone()) {
+                    return Err(format!("duplicate generated path: {entry}").into());
+                }
+
+                entries.insert(entry);
+            }
+        }
+
+        Self::validate_portability(entries.iter())
+    }
+
     fn stage_projections(&self, target: &Path) -> Result<(), Box<dyn Error>> {
+        self.validate_projections()?;
+
         for projection in &self.projections {
             if !self
                 .validation_projections
@@ -385,11 +411,13 @@ impl GeneratedDirectory {
                 continue;
             }
 
-            let normalized = line.replace('\\', "/");
+            if line.contains('\\') {
+                return Err(format!("ambiguous path separator in generated path: {line}").into());
+            }
 
-            self.validate_generated_path(Path::new(&normalized))?;
+            self.validate_generated_path(Path::new(line))?;
 
-            if !files.insert(normalized) {
+            if !files.insert(line.to_owned()) {
                 return Err(format!("duplicate generated path: {line}").into());
             }
         }
@@ -409,24 +437,20 @@ impl GeneratedDirectory {
             return Err("duplicate generated projection paths".into());
         }
 
-        let mut portable_paths = BTreeSet::new();
-
         for path in previous.union(expected) {
             self.validate_generated_path(Path::new(path))?;
-
-            if !portable_paths.insert(path.to_lowercase()) {
-                return Err(format!("conflicting generated path: {path}").into());
-            }
         }
+
+        Self::validate_portability(previous.union(expected))?;
 
         for projection in projections {
             let path = projection.relative_path();
             let entry = path.manifest_entry();
 
-            if !previous.contains(&entry)
-                && self.root.join(path).exists()
-                && !projection.synchronized(&self.root)
-            {
+            self.validate_disk_case(path, previous)?;
+
+            /* Identical content does not make a file ours. */
+            if !previous.contains(&entry) && self.root.join(path).exists() {
                 return Err(format!(
                     "refusing to overwrite unmanaged file: {}",
                     self.root.join(path).display(),
@@ -438,7 +462,111 @@ impl GeneratedDirectory {
         Ok(())
     }
 
+    /*
+     * Every path component must keep one spelling and one kind on a file
+     * system that ignores case.
+     */
+    fn validate_portability<'a>(
+        paths: impl Iterator<Item = &'a String>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut components = BTreeMap::<String, (String, bool)>::new();
+
+        for path in paths {
+            let mut prefix = String::new();
+            let mut names = path.split('/').peekable();
+
+            while let Some(name) = names.next() {
+                if !prefix.is_empty() {
+                    prefix.push('/');
+                }
+
+                prefix.push_str(name);
+
+                let file = names.peek().is_none();
+
+                if let Some((spelling, previous_file)) =
+                    components.insert(prefix.to_lowercase(), (prefix.clone(), file))
+                    && (spelling != prefix || previous_file != file)
+                {
+                    return Err(format!("conflicting generated path: {path}").into());
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /* An unmanaged entry differing only by case would be overwritten elsewhere. */
+    fn validate_disk_case(
+        &self,
+        path: &Path,
+        previous: &BTreeSet<String>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut directory = self.root.clone();
+        let mut relative = PathBuf::new();
+
+        for component in path.components() {
+            let name = component.as_os_str();
+            let portable = name.to_string_lossy().to_lowercase();
+
+            let entries = match fs::read_dir(&directory) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error.into()),
+            };
+
+            for entry in entries {
+                let existing = entry?.file_name();
+
+                if existing == name || existing.to_string_lossy().to_lowercase() != portable {
+                    continue;
+                }
+
+                let existing = relative.join(&existing).manifest_entry();
+
+                let managed = previous.iter().any(|managed| {
+                    managed == &existing || managed.starts_with(&format!("{existing}/"))
+                });
+
+                if !managed {
+                    return Err(format!(
+                        "generated path {} conflicts with existing entry {existing}",
+                        path.display(),
+                    )
+                    .into());
+                }
+            }
+
+            directory.push(name);
+            relative.push(name);
+        }
+
+        Ok(())
+    }
+
     fn validate_generated_path(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+        self.validate_generated_name(path)?;
+        self.validate_path(path)
+    }
+
+    fn validate_generated_name(&self, path: &Path) -> Result<(), Box<dyn Error>> {
+        /* On Unix a backslash is a file name, but reads as a separator. */
+        if cfg!(unix) && path.as_os_str().to_string_lossy().contains('\\') {
+            return Err(format!(
+                "ambiguous path separator in generated path: {}",
+                path.display(),
+            )
+            .into());
+        }
+
+        if path.as_os_str().is_empty()
+            || path
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(format!("unsafe generated path: {}", path.display()).into());
+        }
+
         let entry = path.manifest_entry();
 
         if entry.split('/').any(|component| {
@@ -499,7 +627,7 @@ impl GeneratedDirectory {
             return Err(format!("invalid generated path: {}", path.display()).into());
         }
 
-        self.validate_path(path)
+        Ok(())
     }
 
     fn validate_path(&self, path: &Path) -> Result<(), Box<dyn Error>> {

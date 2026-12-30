@@ -1,10 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use syn::{ItemUse, UseTree};
+use syn::{ItemUse, UseTree, Visibility};
 
-#[derive(Clone, Debug, Default)]
+/* What the `use` declarations of one module bring into scope. */
+#[derive(Default)]
 pub(crate) struct RustSourceContext {
-    imports: BTreeMap<String, String>,
+    imports: BTreeMap<String, Vec<String>>,
+    public: BTreeSet<String>,
+    globs: Vec<(Vec<String>, bool)>,
 }
 
 impl RustSourceContext {
@@ -20,84 +23,91 @@ impl RustSourceContext {
         context
     }
 
-    pub(crate) fn resolve_type_path(&self, path: &syn::Path) -> String {
-        let segments = path
-            .segments
+    pub(crate) fn import(&self, alias: &str) -> Option<&[String]> {
+        self.imports.get(alias).map(Vec::as_slice)
+    }
+
+    pub(crate) fn imports(&self) -> impl Iterator<Item = &[String]> {
+        self.imports.values().map(Vec::as_slice)
+    }
+
+    pub(crate) fn is_public(&self, alias: &str) -> bool {
+        self.public.contains(alias)
+    }
+
+    pub(crate) fn public_imports(&self) -> impl Iterator<Item = (&str, &[String])> {
+        self.imports
             .iter()
-            .map(|segment| segment.ident.to_string())
-            .collect::<Vec<_>>();
+            .filter(|(alias, _)| self.public.contains(*alias))
+            .map(|(alias, target)| (alias.as_str(), target.as_slice()))
+    }
 
-        let Some(first) = segments.first() else {
-            return String::new();
-        };
-
-        let Some(resolved_first) = self.imports.get(first) else {
-            return segments.join("::");
-        };
-
-        if segments.len() == 1 {
-            return resolved_first.clone();
-        }
-
-        format!("{}::{}", resolved_first, segments[1..].join("::"),)
+    /* Each glob with whether it re-exports what it imports. */
+    pub(crate) fn globs(&self) -> &[(Vec<String>, bool)] {
+        &self.globs
     }
 
     fn collect_use(&mut self, item: &ItemUse) {
-        self.collect_tree(String::new(), &item.tree);
+        let public = matches!(item.vis, Visibility::Public(_));
+
+        self.collect_tree(&[], &item.tree, public);
     }
 
-    fn collect_tree(&mut self, prefix: String, tree: &UseTree) {
+    fn collect_tree(&mut self, prefix: &[String], tree: &UseTree, public: bool) {
+        let extended = |name: String| {
+            let mut path = prefix.to_vec();
+            path.push(name);
+            path
+        };
+
         match tree {
             UseTree::Path(path) => {
-                let prefix = if prefix.is_empty() {
-                    path.ident.to_string()
-                } else {
-                    format!("{prefix}::{}", path.ident,)
-                };
-
-                self.collect_tree(prefix, &path.tree);
+                self.collect_tree(&extended(path.ident.to_string()), &path.tree, public);
             }
 
             UseTree::Name(name) => {
-                if name.ident == "self" && !prefix.is_empty() {
-                    if let Some(alias) = prefix.rsplit("::").next() {
-                        self.imports.insert(alias.to_owned(), prefix.clone());
+                if name.ident == "self" {
+                    if let Some(alias) = prefix.last() {
+                        self.add(alias.clone(), prefix.to_vec(), public);
                     }
 
                     return;
                 }
 
-                let full = if prefix.is_empty() {
-                    name.ident.to_string()
-                } else {
-                    format!("{prefix}::{}", name.ident,)
-                };
-
-                self.imports.insert(name.ident.to_string(), full);
+                let alias = name.ident.to_string();
+                self.add(alias.clone(), extended(alias), public);
             }
 
             UseTree::Rename(rename) => {
-                if rename.ident == "self" && !prefix.is_empty() {
-                    self.imports.insert(rename.rename.to_string(), prefix);
-                    return;
-                }
-
-                let full = if prefix.is_empty() {
-                    rename.ident.to_string()
+                let target = if rename.ident == "self" {
+                    prefix.to_vec()
                 } else {
-                    format!("{prefix}::{}", rename.ident,)
+                    extended(rename.ident.to_string())
                 };
 
-                self.imports.insert(rename.rename.to_string(), full);
+                self.add(rename.rename.to_string(), target, public);
             }
 
             UseTree::Group(group) => {
                 for item in &group.items {
-                    self.collect_tree(prefix.clone(), item);
+                    self.collect_tree(prefix, item, public);
                 }
             }
 
-            UseTree::Glob(_) => {}
+            UseTree::Glob(_) => self.globs.push((prefix.to_vec(), public)),
         }
+    }
+
+    fn add(&mut self, alias: String, target: Vec<String>, public: bool) {
+        /* `use crate_name;` only names what is already in scope. */
+        if target.len() == 1 && target[0] == alias {
+            return;
+        }
+
+        if public {
+            self.public.insert(alias.clone());
+        }
+
+        self.imports.insert(alias, target);
     }
 }

@@ -74,6 +74,7 @@ impl<'a> TypeScriptConfig<'a> {
                 "rootDir": "src",
                 "strict": true,
                 "declaration": true,
+                "stripInternal": true,
                 "sourceMap": true,
                 "skipLibCheck": true,
                 "types": CompilerTypes::for_environment(self.environment).names()

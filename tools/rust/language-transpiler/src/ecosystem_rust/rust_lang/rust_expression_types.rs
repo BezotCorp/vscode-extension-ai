@@ -2,10 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use syn::{
     Expr, Fields, FnArg, GenericArgument, ImplItem, Item, Member, Pat, ReturnType, Signature, Type,
-    parse_quote,
+    parse_quote, visit_mut::VisitMut,
 };
 
-use crate::ecosystem_rust::{RustInteger, SynTypeReading};
+use crate::ecosystem_rust::{
+    DerivedDefault, RustIdentifier, RustInteger, RustOperand, SerdeAttributes, SynTypeReading,
+    TypeSubstitution,
+};
 
 pub(crate) struct RustExpressionTypes<'a> {
     items: &'a [Item],
@@ -48,6 +51,341 @@ impl<'a> RustExpressionTypes<'a> {
         self.infer(expression)
             .as_ref()
             .and_then(syn::Type::type_name)
+    }
+
+    /* The crate's own struct or enum behind a type, whatever it is named. */
+    pub(crate) fn declared_name(&self, ty: &Type) -> Option<String> {
+        match ty {
+            Type::Reference(reference) => self.declared_name(&reference.elem),
+            Type::Paren(parenthesized) => self.declared_name(&parenthesized.elem),
+            Type::Group(group) => self.declared_name(&group.elem),
+
+            Type::Path(path) if path.path.segments.len() == 1 => {
+                let name = path.path.segments[0].ident.to_string();
+
+                self.items
+                    .iter()
+                    .any(|item| match item {
+                        Item::Struct(item) => item.ident == name.as_str(),
+                        Item::Enum(item) => item.ident == name.as_str(),
+                        _ => false,
+                    })
+                    .then_some(name)
+            }
+
+            _ => None,
+        }
+    }
+
+    /* The standard type behind a type, never a declaration sharing its name. */
+    pub(crate) fn std_name(&self, ty: &Type) -> Option<String> {
+        match ty {
+            Type::Reference(reference) => self.std_name(&reference.elem),
+            Type::Paren(parenthesized) => self.std_name(&parenthesized.elem),
+            Type::Group(group) => self.std_name(&group.elem),
+            Type::Slice(_) | Type::Array(_) => Some("Vec".to_owned()),
+
+            Type::Path(path) => {
+                if self.declared_name(ty).is_some() {
+                    return None;
+                }
+
+                let name = path.path.segments.last()?.ident.to_string();
+
+                if matches!(name.as_str(), "Box" | "Rc" | "Arc") {
+                    return self.std_name(&ty.type_argument(0)?);
+                }
+
+                Some(name)
+            }
+
+            _ => None,
+        }
+    }
+
+    pub(crate) fn operand(&self, expression: &Expr) -> RustOperand {
+        match expression {
+            Expr::Paren(value) => return self.operand(&value.expr),
+            Expr::Group(value) => return self.operand(&value.expr),
+            Expr::Lit(literal) => match &literal.lit {
+                syn::Lit::Int(value) if value.suffix().is_empty() => {
+                    return RustOperand::IntegerLiteral;
+                }
+
+                syn::Lit::Float(value) if value.suffix().is_empty() => return RustOperand::Double,
+                _ => {}
+            },
+            Expr::Path(path) if path.path.is_ident("None") => return RustOperand::None,
+            _ => {}
+        }
+
+        match self.infer(expression) {
+            Some(ty) => self.operand_of(&ty),
+            None => RustOperand::Unknown,
+        }
+    }
+
+    pub(crate) fn operand_of(&self, ty: &Type) -> RustOperand {
+        if let Some(name) = self.declared_name(ty) {
+            return self.declared_operand(&name);
+        }
+
+        match self.std_name(ty).as_deref() {
+            Some(name) if RustInteger::names_integer_type(name) => {
+                RustOperand::Integer(name.to_owned())
+            }
+            Some("f32") => RustOperand::Single,
+            Some("f64") => RustOperand::Double,
+            Some("bool") => RustOperand::Boolean,
+            Some("String" | "str" | "char") => RustOperand::Text,
+            _ => RustOperand::Composite,
+        }
+    }
+
+    /* Only a fieldless, externally tagged enum is represented by a string. */
+    fn declared_operand(&self, name: &str) -> RustOperand {
+        let Some(enumeration) = self.items.iter().find_map(|item| match item {
+            Item::Enum(enumeration) if enumeration.ident == name => Some(enumeration),
+            _ => None,
+        }) else {
+            return RustOperand::Composite;
+        };
+
+        let Ok(attributes) = SerdeAttributes::parse(&enumeration.attrs) else {
+            return RustOperand::Composite;
+        };
+
+        let custom_equality = self.implements(name, &["PartialEq", "PartialOrd"]);
+
+        if custom_equality
+            || attributes.tag().is_some()
+            || attributes.untagged()
+            || enumeration
+                .variants
+                .iter()
+                .any(|variant| !matches!(variant.fields, Fields::Unit))
+            || Self::confuses_variants(enumeration, &attributes)
+        {
+            return RustOperand::Composite;
+        }
+
+        let renamed = enumeration.variants.iter().any(|variant| {
+            let source = variant.ident.to_string();
+
+            SerdeAttributes::parse(&variant.attrs)
+                .and_then(|variant| {
+                    variant.serialized_variant_name(&source, attributes.rename_all())
+                })
+                .is_ok_and(|serialized| serialized != source)
+        });
+
+        RustOperand::UnitEnum { renamed }
+    }
+
+    /* Two variants serialized alike cannot be compared by their values. */
+    fn confuses_variants(enumeration: &syn::ItemEnum, attributes: &SerdeAttributes) -> bool {
+        let mut names = BTreeSet::new();
+
+        enumeration.variants.iter().any(|variant| {
+            SerdeAttributes::parse(&variant.attrs)
+                .and_then(|parsed| {
+                    parsed.serialized_variant_name(
+                        &variant.ident.to_string(),
+                        attributes.rename_all(),
+                    )
+                })
+                .map_or(true, |name| !names.insert(name))
+        })
+    }
+
+    pub(crate) fn implements(&self, owner: &str, traits: &[&str]) -> bool {
+        self.items.iter().any(|item| {
+            let Item::Impl(implementation) = item else {
+                return false;
+            };
+
+            implementation.trait_.as_ref().is_some_and(|(path, _)| {
+                path.segments
+                    .last()
+                    .is_some_and(|segment| traits.iter().any(|name| segment.ident == name))
+            }) && implementation.self_ty.type_name().as_deref() == Some(owner)
+        })
+    }
+
+    pub(crate) fn has_inherent_method(&self, owner: &str, name: &str) -> bool {
+        self.method_return_type(owner, name).is_some()
+    }
+
+    /* A value Rust copies implicitly although JavaScript would alias it. */
+    pub(crate) fn is_copy_composite(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Array(_) => true,
+            Type::Tuple(tuple) => !tuple.elems.is_empty(),
+            Type::Paren(parenthesized) => self.is_copy_composite(&parenthesized.elem),
+            Type::Group(group) => self.is_copy_composite(&group.elem),
+            Type::Reference(_) => false,
+
+            _ => {
+                if let Some(name) = self.declared_name(ty) {
+                    if self.declared_operand(&name).has_value_identity() {
+                        return false;
+                    }
+
+                    return self.implements(&name, &["Copy"])
+                        || self.items.iter().any(|item| match item {
+                            Item::Struct(structure) if structure.ident == name.as_str() => {
+                                structure.derives("Copy").unwrap_or(true)
+                            }
+
+                            Item::Enum(enumeration) if enumeration.ident == name.as_str() => {
+                                enumeration.attrs.iter().any(|attribute| {
+                                    attribute.path().is_ident("derive")
+                                        && attribute
+                                            .parse_args_with(
+                                                syn::punctuated::Punctuated::<
+                                                    syn::Path,
+                                                    syn::Token![,],
+                                                >::parse_terminated,
+                                            )
+                                            .is_ok_and(|paths| {
+                                                paths.iter().any(|path| {
+                                                    path.segments.last().is_some_and(|segment| {
+                                                        segment.ident == "Copy"
+                                                    })
+                                                })
+                                            })
+                                })
+                            }
+
+                            _ => false,
+                        });
+                }
+
+                match ty.type_name().as_deref() {
+                    Some("Option") => ty
+                        .type_argument(0)
+                        .is_some_and(|element| self.is_copy_composite(&element)),
+
+                    Some("Result") => {
+                        let arguments = [0, 1]
+                            .into_iter()
+                            .filter_map(|index| ty.type_argument(index))
+                            .collect::<Vec<_>>();
+
+                        arguments.len() == 2
+                            && arguments
+                                .iter()
+                                .any(|element| self.is_copy_composite(element))
+                            && arguments.iter().all(|element| {
+                                self.is_copy_composite(element)
+                                    || matches!(
+                                        self.operand_of(element),
+                                        RustOperand::Integer(_)
+                                            | RustOperand::Single
+                                            | RustOperand::Double
+                                            | RustOperand::Boolean
+                                    )
+                                    || element.type_name().as_deref() == Some("char")
+                            })
+                    }
+
+                    _ => false,
+                }
+            }
+        }
+    }
+
+    /* Whether copying the elements one by one copies the whole value. */
+    pub(crate) fn is_shallow_copyable(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Paren(parenthesized) => self.is_shallow_copyable(&parenthesized.elem),
+            Type::Group(group) => self.is_shallow_copyable(&group.elem),
+            Type::Array(array) => self.operand_of(&array.elem).has_value_identity(),
+            Type::Tuple(tuple) => tuple
+                .elems
+                .iter()
+                .all(|element| self.operand_of(element).has_value_identity()),
+            _ => false,
+        }
+    }
+
+    /* Whether a declared type of `owner`'s code is a sorted collection. */
+    pub(crate) fn is_ordered(items: &'a [Item], owner: &str, ty: &Type) -> bool {
+        Self {
+            items,
+            owner: owner.to_owned(),
+            bindings: BTreeMap::new(),
+        }
+        .is_ordered_collection(ty)
+    }
+
+    fn is_ordered_collection(&self, ty: &Type) -> bool {
+        self.resolve_alias(ty, &mut BTreeSet::new())
+            .and_then(|ty| self.std_name(&ty))
+            .is_some_and(|name| matches!(name.as_str(), "BTreeMap" | "BTreeSet"))
+    }
+
+    /* One spelling for every way of writing the same type. */
+    pub(crate) fn canonical(&self, ty: &Type) -> Option<Type> {
+        let mut resolved = self.resolve_alias(ty, &mut BTreeSet::new())?;
+
+        let Type::Path(path) = &mut resolved else {
+            return Some(resolved);
+        };
+
+        let names = path
+            .path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect::<Vec<_>>();
+
+        let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut arguments = path.path.segments.last()?.arguments.clone();
+
+        if let syn::PathArguments::AngleBracketed(bracketed) = &mut arguments {
+            for argument in &mut bracketed.args {
+                if let GenericArgument::Type(argument) = argument {
+                    *argument = self.canonical(argument)?;
+                }
+            }
+        }
+
+        let spelling: syn::Path = match names.as_slice() {
+            [
+                "std" | "core" | "alloc",
+                ..,
+                name @ ("String" | "Vec" | "Option" | "Box"),
+            ] => syn::parse_str(name).ok()?,
+
+            ["std" | "core", "result", "Result"] => parse_quote!(Result),
+
+            ["std", "io", "Result"] => {
+                let value = resolved.type_argument(0)?;
+                let value = self.canonical(&value)?;
+
+                return Some(parse_quote!(Result<#value, std::io::Error>));
+            }
+
+            ["tokio_tungstenite", "tungstenite", rest @ ..] => {
+                syn::parse_str(&format!("tungstenite::{}", rest.join("::"))).ok()?
+            }
+
+            _ => {
+                if let Some(segment) = path.path.segments.last_mut() {
+                    segment.arguments = arguments;
+                }
+
+                path.path.leading_colon = None;
+
+                return Some(resolved);
+            }
+        };
+
+        path.path = spelling;
+        path.path.segments.last_mut()?.arguments = arguments;
+
+        Some(resolved)
     }
 
     pub(crate) fn bind(&mut self, pattern: &Pat, inferred: Option<Type>) {
@@ -195,7 +533,7 @@ impl<'a> RustExpressionTypes<'a> {
                 Some(Type::Reference(reference))
             }
 
-            Type::Path(path) if path.qself.is_none() => {
+            Type::Path(path) if path.qself.is_none() && path.path.segments.len() == 1 => {
                 let name = path.path.segments.last()?.ident.to_string();
 
                 let alias = self.items.iter().find_map(|item| match item {
@@ -208,15 +546,30 @@ impl<'a> RustExpressionTypes<'a> {
                     return Some(ty.clone());
                 };
 
+                let mut target = alias.ty.as_ref().clone();
+
                 if !alias.generics.params.is_empty() {
-                    return Some(ty.clone());
+                    let arguments = alias
+                        .generics
+                        .type_params()
+                        .enumerate()
+                        .map(|(index, parameter)| {
+                            Some((parameter.ident.to_string(), ty.type_argument(index)?))
+                        })
+                        .collect::<Option<BTreeMap<_, _>>>();
+
+                    let Some(arguments) = arguments else {
+                        return Some(ty.clone());
+                    };
+
+                    TypeSubstitution::new(arguments).visit_type_mut(&mut target);
                 }
 
                 if !active.insert(name.clone()) {
                     return None;
                 }
 
-                let resolved = self.resolve_alias(&alias.ty, active);
+                let resolved = self.resolve_alias(&target, active);
 
                 active.remove(&name);
 
@@ -239,7 +592,19 @@ impl<'a> RustExpressionTypes<'a> {
                         return syn::parse_str(&self.owner).ok();
                     }
 
-                    return self.bindings.get(&name).cloned();
+                    if let Some(ty) = self.bindings.get(&name) {
+                        return Some(ty.clone());
+                    }
+
+                    if self.items.iter().any(|item| {
+                        matches!(item, Item::Struct(structure)
+                            if structure.ident == name.as_str()
+                                && matches!(structure.fields, Fields::Unit))
+                    }) {
+                        return syn::parse_str(&name).ok();
+                    }
+
+                    return None;
                 }
 
                 if self.variant_fields(&path.path).is_some() {
@@ -277,11 +642,46 @@ impl<'a> RustExpressionTypes<'a> {
                 })
             }
 
-            Expr::Reference(reference) => self.infer(&reference.expr),
+            Expr::Reference(reference) => {
+                let element = self.infer(&reference.expr)?;
+
+                if reference.mutability.is_some() {
+                    Some(parse_quote!(&mut #element))
+                } else {
+                    Some(parse_quote!(&#element))
+                }
+            }
+
+            Expr::Array(array) => {
+                let element = array
+                    .elems
+                    .first()
+                    .and_then(|element| self.infer(element))
+                    .unwrap_or_else(|| parse_quote!(_));
+
+                let length = syn::LitInt::new(
+                    &array.elems.len().to_string(),
+                    array.bracket_token.span.open(),
+                );
+
+                Some(parse_quote!([#element; #length]))
+            }
+
+            Expr::Tuple(tuple) => {
+                let elements = tuple
+                    .elems
+                    .iter()
+                    .map(|element| self.infer(element).unwrap_or_else(|| parse_quote!(_)))
+                    .collect::<Vec<_>>();
+
+                Some(parse_quote!((#(#elements,)*)))
+            }
 
             Expr::Paren(parenthesized) => self.infer(&parenthesized.expr),
 
             Expr::Group(group) => self.infer(&group.expr),
+
+            Expr::Await(awaited) => self.infer(&awaited.base),
 
             Expr::Lit(literal) => match &literal.lit {
                 syn::Lit::Float(value) if !value.suffix().is_empty() => {
@@ -356,6 +756,22 @@ impl<'a> RustExpressionTypes<'a> {
 
                 let owner = segments.next()?.ident.to_string();
 
+                if owner == "tokio_tungstenite" && method == "accept_async_with_config" {
+                    return Some(parse_quote!(
+                        Result<tokio_tungstenite::WebSocketStream, tokio_tungstenite::tungstenite::Error>
+                    ));
+                }
+
+                if owner == "time" && method == "timeout" {
+                    let output = self.infer(call.args.iter().nth(1)?)?;
+
+                    return Some(parse_quote!(Result<#output, tokio::time::error::Elapsed>));
+                }
+
+                if owner == "TcpListener" && method == "bind" {
+                    return Some(parse_quote!(Result<std::net::TcpListener, std::io::Error>));
+                }
+
                 if owner == "env" && method == "args" {
                     return Some(parse_quote!(RustIterator<String>));
                 }
@@ -381,12 +797,15 @@ impl<'a> RustExpressionTypes<'a> {
 
             Expr::MethodCall(call) => {
                 let receiver = self.infer(&call.receiver)?;
-                let name = syn::Type::type_name(&receiver)?;
                 let method = call.method.to_string();
 
-                if let Some(result) = self.method_return_type(&name, &method) {
-                    return Some(result);
+                if let Some(owner) = self.declared_name(&receiver) {
+                    return self
+                        .method_return_type(&owner, &method)
+                        .or_else(|| (method == "clone").then_some(receiver));
                 }
+
+                let name = self.std_name(&receiver)?;
 
                 match (name.as_str(), method.as_str()) {
                     (
@@ -429,11 +848,44 @@ impl<'a> RustExpressionTypes<'a> {
 
                     ("Option", "copied") => Some(receiver),
 
+                    (_, "clone") => Some(receiver),
+
+                    ("String" | "str", "as_bytes") => Some(parse_quote!(&[u8])),
+
+                    ("Vec", "to_vec") => {
+                        let value = receiver.type_argument(0)?;
+
+                        Some(parse_quote!(Vec<#value>))
+                    }
+
+                    ("SocketAddr", "ip") => Some(parse_quote!(std::net::IpAddr)),
+
+                    ("IpAddr" | "Ipv4Addr" | "Ipv6Addr", "is_loopback") => Some(parse_quote!(bool)),
+
+                    ("TcpListener", "local_addr") => {
+                        Some(parse_quote!(Result<std::net::SocketAddr, std::io::Error>))
+                    }
+
+                    ("TcpListener", "accept") => Some(parse_quote!(
+                        Result<(std::net::TcpStream, std::net::SocketAddr), std::io::Error>
+                    )),
+
+                    ("WebSocketStream", "send" | "close") => Some(parse_quote!(
+                        Result<(), tokio_tungstenite::tungstenite::Error>
+                    )),
+
+                    ("WebSocketStream", "next") => Some(parse_quote!(
+                        Option<
+                            Result<
+                                tokio_tungstenite::tungstenite::Message,
+                                tokio_tungstenite::tungstenite::Error,
+                            >,
+                        >
+                    )),
+
                     ("Option", "unwrap_or_default") => syn::Type::type_argument(&receiver, 0),
 
-                    ("String" | "str", "clone" | "to_owned" | "to_string") => {
-                        Some(parse_quote!(String))
-                    }
+                    ("String" | "str", "to_owned") | (_, "to_string") => Some(parse_quote!(String)),
 
                     ("String" | "str", "as_str") => Some(parse_quote!(&str)),
 
@@ -604,7 +1056,17 @@ impl<'a> RustExpressionTypes<'a> {
                 }
             }
 
-            Expr::Unary(value) => self.infer(&value.expr),
+            Expr::Unary(value) => {
+                let ty = self.infer(&value.expr)?;
+
+                match ty {
+                    Type::Reference(reference) if matches!(value.op, syn::UnOp::Deref(_)) => {
+                        Some(*reference.elem)
+                    }
+
+                    ty => Some(ty),
+                }
+            }
 
             Expr::Cast(cast) => Some(cast.ty.as_ref().clone()),
 
@@ -678,7 +1140,7 @@ impl<'a> RustExpressionTypes<'a> {
                     return None;
                 };
 
-                if method.sig.ident != name {
+                if str::source_name(&method.sig.ident.to_string()) != str::source_name(name) {
                     return None;
                 }
 

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     error::Error,
     path::{Path, PathBuf},
     process::Command,
@@ -6,8 +7,9 @@ use std::{
 
 use serde_json::Value;
 
-use crate::ecosystem_rust::CargoPackageKind;
+use crate::ecosystem_rust::{CargoPackageKind, CargoTarget};
 
+#[derive(Clone)]
 pub(crate) struct CargoPackage {
     name: String,
     version: String,
@@ -15,6 +17,8 @@ pub(crate) struct CargoPackage {
     kind: CargoPackageKind,
     binaries: Vec<String>,
     dependencies: Vec<PathBuf>,
+    renames: BTreeMap<PathBuf, String>,
+    targets: Vec<CargoTarget>,
 }
 
 impl CargoPackage {
@@ -111,8 +115,8 @@ impl CargoPackage {
             .and_then(Value::as_array)
             .ok_or("cargo package has no targets")?;
 
-        let mut has_library = false;
-        let mut binaries = Vec::new();
+        let mut libraries = Vec::new();
+        let mut executables = Vec::new();
 
         for target in targets {
             let kinds = target
@@ -120,34 +124,53 @@ impl CargoPackage {
                 .and_then(Value::as_array)
                 .ok_or("cargo target has no kind")?;
 
-            for kind in kinds.iter().filter_map(Value::as_str) {
-                match kind {
-                    "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro" => {
-                        has_library = true;
-                    }
+            let library = kinds.iter().filter_map(Value::as_str).any(|kind| {
+                matches!(
+                    kind,
+                    "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro"
+                )
+            });
 
-                    "bin" => {
-                        let binary = target
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .ok_or("binary Cargo target has no name")?;
+            let binary = kinds.iter().any(|kind| kind.as_str() == Some("bin"));
 
-                        if !binaries.iter().any(|name| name == binary) {
-                            binaries.push(binary.to_owned());
-                        }
-                    }
+            if !library && !binary {
+                continue;
+            }
 
-                    _ => {}
-                }
+            let target_name = target
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("Cargo target has no name")?;
+
+            let root = target
+                .get("src_path")
+                .and_then(Value::as_str)
+                .ok_or("Cargo target has no source")?;
+
+            let target = CargoTarget::new(target_name.to_owned(), PathBuf::from(root), binary);
+
+            if binary {
+                executables.push(target);
+            } else {
+                libraries.push(target);
             }
         }
 
-        binaries.sort();
+        executables.sort_by(|left, right| left.name().cmp(right.name()));
 
-        let kind = CargoPackageKind::from_targets(has_library, !binaries.is_empty())
+        let binaries = executables
+            .iter()
+            .map(|target| target.name().to_owned())
+            .collect::<Vec<_>>();
+
+        let kind = CargoPackageKind::from_targets(!libraries.is_empty(), !binaries.is_empty())
             .ok_or_else(|| format!("Cargo package {name} has no library or binary target"))?;
 
+        let mut targets = libraries;
+        targets.extend(executables);
+
         let mut dependencies = Vec::new();
+        let mut renames = BTreeMap::new();
 
         if let Some(entries) = package.get("dependencies").and_then(Value::as_array) {
             for dependency in entries {
@@ -159,7 +182,13 @@ impl CargoPackage {
                 }
 
                 if let Some(path) = dependency.get("path").and_then(Value::as_str) {
-                    dependencies.push(Path::new(path).canonicalize()?);
+                    let path = Path::new(path).canonicalize()?;
+
+                    if let Some(rename) = dependency.get("rename").and_then(Value::as_str) {
+                        renames.insert(path.clone(), rename.replace('-', "_"));
+                    }
+
+                    dependencies.push(path);
                 }
             }
         }
@@ -174,6 +203,8 @@ impl CargoPackage {
             kind,
             binaries,
             dependencies,
+            renames,
+            targets,
         })
     }
 
@@ -195,6 +226,47 @@ impl CargoPackage {
 
     pub(crate) fn dependencies(&self) -> &[PathBuf] {
         &self.dependencies
+    }
+
+    /* The name Rust code uses for a local dependency, when Cargo renames it. */
+    pub(crate) fn rename_of(&self, dependency: &Path) -> Option<&str> {
+        self.renames.get(dependency).map(String::as_str)
+    }
+
+    /* The name Rust code gives the library when the dependency is not renamed. */
+    pub(crate) fn library_name(&self) -> Option<String> {
+        self.targets
+            .iter()
+            .find(|target| !target.is_binary())
+            .map(|target| target.name().replace('-', "_"))
+    }
+
+    /* Only one target can be generated into a package. */
+    pub(crate) fn sole_target(&self) -> Result<&CargoTarget, Box<dyn Error>> {
+        match self.targets.as_slice() {
+            [target] => Ok(target),
+
+            targets => {
+                let described = targets
+                    .iter()
+                    .map(|target| {
+                        let kind = if target.is_binary() {
+                            "binary"
+                        } else {
+                            "library"
+                        };
+
+                        format!("{kind} {} ({})", target.name(), target.root().display())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+
+                Err(format!(
+                    "generating several Cargo targets into one package is not supported: {described}"
+                )
+                .into())
+            }
+        }
     }
 
     pub(crate) fn binaries(&self) -> &[String] {

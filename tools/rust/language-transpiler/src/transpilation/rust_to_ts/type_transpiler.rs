@@ -1,17 +1,16 @@
 use std::{collections::BTreeSet, error::Error};
 
-use syn::{Expr, Fields, Item, Lit, PathSegment, Type};
+use syn::{Expr, Fields, Item, Lit, Path, PathSegment, Type};
 
 use crate::{
     ecosystem_ecmascript::{JsEnvironment, TypeScriptType},
-    ecosystem_rust::{PathSegmentArguments, RustSourceContext, SerdeAttributes},
+    ecosystem_rust::{PathSegmentArguments, SerdeAttributes},
     language_mappings::{RuntimeTypeTranspiler, RustResultTs, RustTypeTranspiledIntoTs},
 };
 
 pub(crate) struct TypeTranspiler<'a> {
     semantic_items: &'a [Item],
     generic_parameters: &'a [String],
-    context: &'a RustSourceContext,
     environment: Option<JsEnvironment>,
 }
 
@@ -19,13 +18,11 @@ impl<'a> TypeTranspiler<'a> {
     pub(crate) fn new(
         semantic_items: &'a [Item],
         generic_parameters: &'a [String],
-        context: &'a RustSourceContext,
         environment: Option<JsEnvironment>,
     ) -> Self {
         Self {
             semantic_items,
             generic_parameters,
-            context,
             environment,
         }
     }
@@ -40,15 +37,7 @@ impl<'a> TypeTranspiler<'a> {
                     return Err("qualified Rust types are not supported yet".into());
                 }
 
-                let segment = path
-                    .path
-                    .segments
-                    .last()
-                    .ok_or("Rust type path has no segment")?;
-
-                let resolved_path = self.context.resolve_type_path(&path.path);
-
-                self.transpile_path(segment, &resolved_path)
+                self.transpile_path(&path.path)
             }
 
             Type::Reference(reference) => self.transpile(&reference.elem),
@@ -169,12 +158,10 @@ impl<'a> TypeTranspiler<'a> {
                     .last()
                     .ok_or("Rust type path has no segment")?;
 
-                let resolved = self.context.resolve_type_path(&path.path);
-
-                let name = resolved
-                    .rsplit("::")
-                    .next()
-                    .ok_or("cannot resolve Option payload")?;
+                let resolved = Self::joined(&path.path);
+                let name = segment.ident.to_string();
+                let name = name.as_str();
+                let local = path.path.segments.len() == 1;
 
                 if self
                     .generic_parameters
@@ -186,7 +173,7 @@ impl<'a> TypeTranspiler<'a> {
                     ).into());
                 }
 
-                for item in self.semantic_items {
+                for item in self.semantic_items.iter().filter(|_| local) {
                     match item {
                         Item::Type(alias) if alias.ident == name => {
                             if !alias.generics.params.is_empty() {
@@ -318,34 +305,80 @@ impl<'a> TypeTranspiler<'a> {
         }
     }
 
+    fn joined(path: &Path) -> String {
+        path.segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect::<Vec<_>>()
+            .join("::")
+    }
+
+    fn declares(&self, name: &str) -> bool {
+        self.semantic_items.iter().any(|item| match item {
+            Item::Struct(item) => item.ident == name,
+            Item::Enum(item) => item.ident == name,
+            Item::Type(item) => item.ident == name,
+            _ => false,
+        })
+    }
+
+    fn named(
+        &self,
+        name: String,
+        segment: &PathSegment,
+    ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
+        let arguments = segment
+            .type_arguments()?
+            .into_iter()
+            .map(|argument| self.transpile(argument))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(TypeScriptType::named(name, arguments))
+    }
+
     fn transpile_path(
         &self,
-        segment: &PathSegment,
-        resolved_path: &str,
+        path: &Path,
     ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
-        let identifier = segment.ident.to_string();
+        let segment = path
+            .segments
+            .last()
+            .ok_or("Rust type path has no segment")?;
 
-        if self.generic_parameters.contains(&identifier) {
-            return Ok(TypeScriptType::raw(identifier));
+        let rust_name = segment.ident.to_string();
+        let resolved_path = Self::joined(path);
+        let single = path.segments.len() == 1;
+
+        if single && self.generic_parameters.contains(&rust_name) {
+            return Ok(TypeScriptType::raw(rust_name));
         }
 
-        let rust_name = resolved_path
-            .rsplit("::")
-            .next()
-            .unwrap_or(&identifier)
-            .to_owned();
+        /* A declaration of the crate wins over the standard type it shadows. */
+        if single && self.declares(&rust_name) {
+            return self.named(rust_name, segment);
+        }
 
-        if let Some(strict_type) = RustTypeTranspiledIntoTs::from_rust_ident(&rust_name) {
+        if single && let Some(strict_type) = RustTypeTranspiledIntoTs::from_rust_ident(&rust_name) {
             return Ok(strict_type.typescript_type());
         }
 
-        if let Some(strict_type) = RustTypeTranspiledIntoTs::from_rust_path(resolved_path) {
+        if let Some(strict_type) = RustTypeTranspiledIntoTs::from_rust_path(&resolved_path) {
             return Ok(strict_type.typescript_type());
         }
 
-        if let Some(result) = RuntimeTypeTranspiler::new(self.environment).transpile(resolved_path)
+        if let Some(result) = RuntimeTypeTranspiler::new(self.environment).transpile(&resolved_path)
         {
             return result;
+        }
+
+        let standard = single
+            || resolved_path == "serde_json::Value"
+            || path.segments.first().is_some_and(|first| {
+                matches!(first.ident.to_string().as_str(), "std" | "core" | "alloc")
+            });
+
+        if !standard {
+            return Err(format!("unresolved Rust type: {resolved_path}").into());
         }
 
         match rust_name.as_str() {
@@ -439,15 +472,9 @@ impl<'a> TypeTranspiler<'a> {
 
             "Value" if resolved_path == "serde_json::Value" => Ok(TypeScriptType::raw("unknown")),
 
-            _ => {
-                let arguments = segment
-                    .type_arguments()?
-                    .into_iter()
-                    .map(|argument| self.transpile(argument))
-                    .collect::<Result<Vec<_>, _>>()?;
+            _ if single => self.named(rust_name, segment),
 
-                Ok(TypeScriptType::named(rust_name, arguments))
-            }
+            _ => Err(format!("unsupported standard Rust type: {resolved_path}").into()),
         }
     }
 }

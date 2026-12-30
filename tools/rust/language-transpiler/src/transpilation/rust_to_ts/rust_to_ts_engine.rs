@@ -8,7 +8,7 @@ use crate::transpilation::rust_to_ts::PublicationPlan;
 
 use crate::{
     ecosystem_ecmascript::{ExecutableGeneration, IndexFile, JsEnvironment, TypeScriptConfig},
-    ecosystem_rust::{CargoPackage, RustProjects, RustTargetInfo},
+    ecosystem_rust::{RustProject, RustProjects, RustTargetInfo},
     generated_directory::GeneratedDirectory,
     generated_path::GeneratedPath,
     language_mappings::{RustIntegerTs, RustTypeTranspiledIntoTs},
@@ -54,7 +54,7 @@ impl RustToTsEngine {
         let package = project.package();
 
         if environments.len() == 1 {
-            let linked = self.link_dependencies(configuration, package, completed)?;
+            let linked = self.link_dependencies(configuration, project, completed)?;
 
             return self.transpile_package(configuration, linked);
         }
@@ -77,7 +77,7 @@ impl RustToTsEngine {
 
             let variant_configuration = configuration.for_environment(environment);
 
-            let linked = self.link_dependencies(&variant_configuration, package, completed)?;
+            let linked = self.link_dependencies(&variant_configuration, project, completed)?;
 
             for (name, version) in linked.versions() {
                 if let Some(previous) = published_dependencies.insert(name.clone(), version.clone())
@@ -143,8 +143,7 @@ impl RustToTsEngine {
             TranspiledPackage::allows_generated_path,
         );
 
-        let representative =
-            TranspiledPackage::new(directory, BTreeMap::new(), BTreeSet::new(), BTreeSet::new());
+        let representative = TranspiledPackage::new(directory, BTreeSet::new());
 
         Ok(representative.with_distribution(environments, packages))
     }
@@ -152,7 +151,7 @@ impl RustToTsEngine {
     fn transpile_package(
         &self,
         configuration: &CrateConfiguration,
-        mut linked: LinkedDependencies,
+        linked: LinkedDependencies,
     ) -> Result<TranspiledPackage, Box<dyn Error>> {
         let source = configuration.source().canonicalize()?;
 
@@ -162,51 +161,31 @@ impl RustToTsEngine {
 
         let executable = package.kind().has_binary();
 
-        if executable {
-            if !ExecutableGeneration::is_supported_by(environment) {
-                return Err("executable generation currently requires Node".into());
-            }
-
-            if package.kind().has_library() || package.binaries().len() != 1 {
-                return Err(
-                    "mixed library and multiple executable targets require target-aware parsing"
-                        .into(),
-                );
-            }
+        if executable && !ExecutableGeneration::is_supported_by(environment) {
+            return Err("executable generation currently requires Node".into());
         }
 
         let declarations = project.declarations();
 
-        let public_types = if executable {
-            BTreeSet::new()
-        } else {
-            declarations
-                .iter()
-                .map(|declaration| declaration.name())
-                .collect::<BTreeSet<_>>()
-        };
-
-        let known_types = linked.known_types(declarations)?;
+        let known_types = linked.known_types(declarations, project.references())?;
 
         let program = project.program();
 
-        linked.set_own_items(source.clone(), program.items().to_vec());
-
-        let all_items = linked.all_items()?;
+        let all_items = project.semantic_items();
 
         let composite = !linked.packages().is_empty() || self.projects.is_dependency(&source);
 
         let modules = known_types.clone();
 
-        let emitter = TypeScriptEmitter::new(&all_items, known_types, environment);
+        let emitter = TypeScriptEmitter::new(all_items, known_types, environment);
 
         let mut files = declarations
             .iter()
             .map(|declaration| emitter.emit(declaration))
             .collect::<Result<Vec<_>, _>>()?;
 
-        let behavior = TypeScriptBehaviorEmitter::new(&all_items, environment)
-            .emit(program, &all_items, &modules, executable)?;
+        let behavior = TypeScriptBehaviorEmitter::new(all_items, environment)
+            .emit(program, all_items, &modules, executable)?;
 
         let behavior_value_exports = behavior.value_exports().clone();
 
@@ -238,6 +217,7 @@ impl RustToTsEngine {
 
         let mut index = IndexFile::new(&files, &behavior_value_exports, executable);
 
+        index.restrict_to(project.exports());
         requirements.add_re_exports(&mut index);
 
         projections.push(Projection::new("src/index.ts", index.render()));
@@ -265,7 +245,6 @@ impl RustToTsEngine {
             configuration.output(),
             projections,
             validation_projections,
-            public_types,
             requirements.into_strict_types(),
         ))
     }
@@ -274,10 +253,11 @@ impl RustToTsEngine {
     fn link_dependencies(
         &self,
         configuration: &CrateConfiguration,
-        package: &CargoPackage,
+        project: &RustProject,
         completed: &BTreeMap<PathBuf, TranspiledPackage>,
     ) -> Result<LinkedDependencies, Box<dyn Error>> {
         let environment = configuration.environment();
+        let package = project.package();
         let mut linked = LinkedDependencies::default();
 
         for dependency in package.dependencies() {
@@ -333,6 +313,11 @@ impl RustToTsEngine {
                 )
             })?;
 
+            let alias = project
+                .alias_of(dependency)
+                .ok_or_else(|| format!("dependency {name} has no Rust name"))?;
+
+            linked.add_alias(alias, &name);
             transpiled.link_into(&name, environment, &mut linked)?;
         }
 

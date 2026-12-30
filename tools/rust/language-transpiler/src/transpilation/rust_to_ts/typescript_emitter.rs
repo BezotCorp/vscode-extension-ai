@@ -8,24 +8,24 @@ use syn::{Fields, Item, Visibility};
 
 use crate::{
     ecosystem_ecmascript::{
-        JsEnvironment, TypeScriptFile, TypeScriptGenerics, TypeScriptImport, TypeScriptText,
-        TypeScriptType,
+        ImportedSymbol, JsEnvironment, TypeScriptFile, TypeScriptGenerics, TypeScriptImport,
+        TypeScriptText, TypeScriptType,
     },
-    ecosystem_rust::{GenericParameters, RustDeclaration, RustSourceContext, SerdeAttributes},
+    ecosystem_rust::{GenericParameters, RustDeclaration, SerdeAttributes},
     language_mappings::RustTypeTranspiledIntoTs,
     transpilation::TypeTranspiler,
 };
 
 pub(crate) struct TypeScriptEmitter<'a> {
     semantic_items: &'a [Item],
-    known_types: BTreeMap<String, String>,
+    known_types: BTreeMap<String, ImportedSymbol>,
     environment: Option<JsEnvironment>,
 }
 
 impl<'a> TypeScriptEmitter<'a> {
     pub(crate) fn new(
         semantic_items: &'a [Item],
-        known_types: BTreeMap<String, String>,
+        known_types: BTreeMap<String, ImportedSymbol>,
         environment: Option<JsEnvironment>,
     ) -> Self {
         Self {
@@ -44,21 +44,14 @@ impl<'a> TypeScriptEmitter<'a> {
         let generic_parameters = declaration.generics().parameter_names()?;
 
         let mut generated = match declaration {
-            RustDeclaration::Struct { item, context, .. } => {
-                self.emit_struct(item, &generic_parameters, context)?
-            }
+            RustDeclaration::Struct { item } => self.emit_struct(item, &generic_parameters)?,
 
-            RustDeclaration::Enum { item, context, .. } => {
-                self.emit_enum(item, &generic_parameters, context)?
-            }
+            RustDeclaration::Enum { item } => self.emit_enum(item, &generic_parameters)?,
 
-            RustDeclaration::Alias { item, context, .. } => TypeTranspiler::new(
-                self.semantic_items,
-                &generic_parameters,
-                context,
-                self.environment,
-            )
-            .transpile(&item.ty)?,
+            RustDeclaration::Alias { item } => {
+                TypeTranspiler::new(self.semantic_items, &generic_parameters, self.environment)
+                    .transpile(&item.ty)?
+            }
         };
 
         generated.remove_named_type(&name);
@@ -97,7 +90,6 @@ impl<'a> TypeScriptEmitter<'a> {
         &self,
         item: &syn::ItemStruct,
         generic_parameters: &[String],
-        context: &RustSourceContext,
     ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let attributes = SerdeAttributes::parse(&item.attrs)?;
 
@@ -135,7 +127,6 @@ impl<'a> TypeScriptEmitter<'a> {
                         TypeTranspiler::new(
                             self.semantic_items,
                             generic_parameters,
-                            context,
                             self.environment,
                         )
                         .transpile(&field.ty)
@@ -159,7 +150,6 @@ impl<'a> TypeScriptEmitter<'a> {
                 fields.named.iter(),
                 attributes.rename_all(),
                 generic_parameters,
-                context,
                 !serialized,
             ),
         }
@@ -169,7 +159,6 @@ impl<'a> TypeScriptEmitter<'a> {
         &self,
         item: &syn::ItemEnum,
         generic_parameters: &[String],
-        context: &RustSourceContext,
     ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let attributes = SerdeAttributes::parse(&item.attrs)?;
 
@@ -236,7 +225,6 @@ impl<'a> TypeScriptEmitter<'a> {
                     .rename_all()
                     .or(attributes.rename_all_fields()),
                 generic_parameters,
-                context,
             )?;
 
             let generated = if attributes.untagged() {
@@ -313,18 +301,13 @@ impl<'a> TypeScriptEmitter<'a> {
         fields: &Fields,
         rename_all: Option<&str>,
         generic_parameters: &[String],
-        context: &RustSourceContext,
     ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         match fields {
             Fields::Unit => Ok(TypeScriptType::raw("null")),
 
-            Fields::Named(fields) => self.emit_named_fields(
-                fields.named.iter(),
-                rename_all,
-                generic_parameters,
-                context,
-                false,
-            ),
+            Fields::Named(fields) => {
+                self.emit_named_fields(fields.named.iter(), rename_all, generic_parameters, false)
+            }
 
             Fields::Unnamed(fields) => {
                 let values = fields
@@ -344,7 +327,6 @@ impl<'a> TypeScriptEmitter<'a> {
                         TypeTranspiler::new(
                             self.semantic_items,
                             generic_parameters,
-                            context,
                             self.environment,
                         )
                         .transpile(&field.ty)
@@ -365,7 +347,6 @@ impl<'a> TypeScriptEmitter<'a> {
         fields: impl Iterator<Item = &'field syn::Field>,
         rename_all: Option<&str>,
         generic_parameters: &[String],
-        context: &RustSourceContext,
         public_only: bool,
     ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let mut generated_fields = Vec::new();
@@ -398,13 +379,9 @@ impl<'a> TypeScriptEmitter<'a> {
                 return Err(format!("duplicate serialized field: {serialized_name}").into());
             }
 
-            let generated = TypeTranspiler::new(
-                self.semantic_items,
-                generic_parameters,
-                context,
-                self.environment,
-            )
-            .transpile(&field.ty)?;
+            let generated =
+                TypeTranspiler::new(self.semantic_items, generic_parameters, self.environment)
+                    .transpile(&field.ty)?;
 
             generated_fields.push((str::typescript_property_name(&serialized_name), generated));
         }
@@ -446,7 +423,7 @@ impl<'a> TypeScriptEmitter<'a> {
                 continue;
             }
 
-            let module = self
+            let source = self
                 .known_types
                 .get(dependency)
                 .ok_or_else(|| {
@@ -455,7 +432,9 @@ impl<'a> TypeScriptEmitter<'a> {
                     )
                 })?;
 
-            lines.push(TypeScriptImport::new(module, dependency).render_type());
+            lines.push(
+                TypeScriptImport::new(source.module(), &source.specifier(dependency)).render_type(),
+            );
         }
 
         Ok(lines.join("\n"))

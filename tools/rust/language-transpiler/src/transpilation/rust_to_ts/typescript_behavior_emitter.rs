@@ -7,12 +7,14 @@ use std::{
 use syn::{FnArg, ImplItem, Item, ItemImpl, Pat, ReturnType, Type, Visibility};
 
 use crate::{
-    ecosystem_ecmascript::{JsEnvironment, TypeScriptFile, TypeScriptText, TypeScriptType},
-    ecosystem_rust::{
-        DerivedDefault, ImplOwner, RustIdentifier, RustProgram, RustSourceContext, SerdeAttributes,
-        SynTypeReading,
+    ecosystem_ecmascript::{
+        ImportedSymbol, JsEnvironment, TypeScriptFile, TypeScriptText, TypeScriptType,
     },
-    language_mappings::{RustName, RustResultTs, RustRuntimeTs, RustTypeTranspiledIntoTs},
+    ecosystem_rust::{
+        DerivedDefault, ImplOwner, RustExpressionTypes, RustIdentifier, RustProgram,
+        SerdeAttributes, SynTypeReading,
+    },
+    language_mappings::RustTypeTranspiledIntoTs,
     transpilation::{
         BehaviorEmission, ExecutableEntry, SemanticItems, TypeScriptDefaultMethod,
         TypeScriptExpressionEmitter, TypeScriptImports, TypeTranspiler,
@@ -36,11 +38,9 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
         &self,
         program: &RustProgram,
         semantic_items: &[Item],
-        modules: &BTreeMap<String, String>,
+        modules: &BTreeMap<String, ImportedSymbol>,
         executable: bool,
     ) -> Result<BehaviorEmission, Box<dyn Error>> {
-        let context = RustSourceContext::from_items(program.items());
-
         for item in program.items() {
             let Item::Fn(function) = item else {
                 continue;
@@ -88,6 +88,19 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
             }
         }
 
+        /* Every class of the package can be imported by its siblings. */
+        let mut modules = modules.clone();
+
+        for owner in implementations.keys() {
+            if structures.contains_key(owner) {
+                modules.entry(owner.clone()).or_insert_with(|| {
+                    ImportedSymbol::new(format!("./{}", str::snake_case(owner)), owner.clone())
+                });
+            }
+        }
+
+        let modules = &modules;
+
         let mut files = Vec::new();
 
         let mut value_exports = BTreeSet::new();
@@ -128,7 +141,7 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
 
             for method in &methods {
                 let source = method.sig.ident.to_string();
-                let name = str::method_name(&source);
+                let name = str::source_name(&source).to_owned();
 
                 let is_static = !method
                     .sig
@@ -170,29 +183,29 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
                     );
                 };
 
-                let generated =
-                    TypeTranspiler::new(self.semantic_items, &[], &context, self.environment)
-                        .transpile(&field.ty)?;
+                if identifier == "__proto__" {
+                    return Err(format!("{owner}::__proto__ cannot be a TypeScript field").into());
+                }
+
+                let generated = TypeTranspiler::new(self.semantic_items, &[], self.environment)
+                    .transpile(&field.ty)?;
 
                 fields.push((
                     identifier.to_string(),
                     generated.clone(),
-                    matches!(field.vis, Visibility::Public(_)),
+                    field.vis.clone(),
+                    RustExpressionTypes::is_ordered(semantic_items, &owner, &field.ty),
                 ));
 
                 types.push(generated);
             }
 
-            let mut generated_methods = String::new();
-            let mut owner_uses_rust_runtime = false;
+            let mut generated_methods = Self::members(&owner, &fields, semantic_items);
+            let mut taken = BTreeSet::new();
 
             for method in methods {
                 let generated =
-                    self.method(&owner, method, &context, semantic_items, &mut types)?;
-
-                if !RustRuntimeTs::helpers_used_by(&generated).is_empty() {
-                    owner_uses_rust_runtime = true;
-                }
+                    self.method(&owner, method, semantic_items, &mut types, &mut taken)?;
 
                 generated_methods.push_str(&generated);
 
@@ -200,8 +213,7 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
             }
 
             if structure.derives_default()? {
-                let transpiler =
-                    TypeTranspiler::new(self.semantic_items, &[], &context, self.environment);
+                let transpiler = TypeTranspiler::new(self.semantic_items, &[], self.environment);
 
                 generated_methods.push_str(
                     &TypeScriptDefaultMethod::new(structure, &owner, semantic_items, &transpiler)
@@ -211,23 +223,11 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
 
             let mut content = String::new();
 
-            if types
-                .iter()
-                .any(|generated| generated.named_types().contains(RustResultTs::NAME))
-            {
-                owner_uses_rust_runtime = true;
-            }
+            let (imports, generated_methods, owner_uses_rust_runtime) =
+                TypeScriptImports::new(&owner, &types, modules, &taken)
+                    .render(&generated_methods)?;
 
             uses_rust_runtime |= owner_uses_rust_runtime;
-
-            let imports = TypeScriptImports::new(
-                &owner,
-                &types,
-                owner_uses_rust_runtime,
-                &generated_methods,
-                modules,
-            )
-            .render();
 
             if !imports.is_empty() {
                 content.push_str(&imports);
@@ -236,47 +236,6 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
             }
 
             content.push_str(&format!("export class {owner} {{\n"));
-
-            for (name, generated, public) in &fields {
-                let visibility = if *public { "public" } else { "private" };
-
-                let name = semantic_items.typescript_field_name(&owner, name);
-
-                content.push_str(&format!(
-                    "  {visibility} {name}: {};\n",
-                    generated.expression(),
-                ));
-            }
-
-            if !fields.is_empty() {
-                content.push('\n');
-
-                let visibility = if fields.iter().all(|(_, _, public)| *public) {
-                    "public"
-                } else {
-                    "private"
-                };
-
-                content.push_str(&format!("  {visibility} constructor(values: {{\n"));
-
-                for (name, generated, _) in &fields {
-                    let name = str::source_name(name);
-
-                    content.push_str(&format!("    {name}: {};\n", generated.expression()));
-                }
-
-                content.push_str("  }) {\n");
-
-                for (name, _, _) in &fields {
-                    let field = semantic_items.typescript_field_name(&owner, name);
-
-                    let name = str::source_name(name);
-
-                    content.push_str(&format!("    this.{field} = values.{name};\n"));
-                }
-
-                content.push_str("  }\n\n");
-            }
 
             content.push_str(&generated_methods);
 
@@ -310,8 +269,7 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
                 })
                 .ok_or("executable has no main function")?;
 
-            let type_transpiler =
-                TypeTranspiler::new(self.semantic_items, &[], &context, self.environment);
+            let type_transpiler = TypeTranspiler::new(self.semantic_items, &[], self.environment);
 
             files.push(main.typescript_executable(semantic_items, modules, &type_transpiler)?);
 
@@ -325,13 +283,88 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
         ))
     }
 
+    /* The field declarations and the constructor of a class. */
+    fn members(
+        owner: &str,
+        fields: &[(
+            String,
+            TypeScriptType<RustTypeTranspiledIntoTs>,
+            Visibility,
+            bool,
+        )],
+        semantic_items: &[Item],
+    ) -> String {
+        let mut content = String::new();
+
+        for (name, generated, visibility, _) in fields {
+            let visibility = Self::visibility(visibility);
+            let name = semantic_items.typescript_field_name(owner, name);
+
+            content.push_str(&format!(
+                "  {visibility} {name}: {};\n",
+                generated.expression(),
+            ));
+        }
+
+        if fields.is_empty() {
+            return content;
+        }
+
+        content.push('\n');
+
+        let visibility = if fields
+            .iter()
+            .all(|(_, _, visibility, _)| matches!(visibility, Visibility::Public(_)))
+        {
+            "public"
+        } else {
+            "private"
+        };
+
+        content.push_str(&format!("  {visibility} constructor(values: {{\n"));
+
+        for (name, generated, _, _) in fields {
+            let name = str::source_name(name);
+
+            content.push_str(&format!("    {name}: {};\n", generated.expression()));
+        }
+
+        content.push_str("  }) {\n");
+
+        for (name, _, _, ordered) in fields {
+            let field = semantic_items.typescript_field_name(owner, name);
+            let name = str::source_name(name);
+
+            let value = if *ordered {
+                format!("\u{1}rustBTreeOrder\u{1}(values.{name})")
+            } else {
+                format!("values.{name}")
+            };
+
+            content.push_str(&format!("    this.{field} = {value};\n"));
+        }
+
+        content.push_str("  }\n\n");
+
+        content
+    }
+
+    /* Crate-visible members stay callable here but leave the declarations. */
+    fn visibility(visibility: &Visibility) -> &'static str {
+        match visibility {
+            Visibility::Public(_) => "public",
+            Visibility::Restricted(_) => "/** @internal */\n  public",
+            Visibility::Inherited => "private",
+        }
+    }
+
     fn method(
         &self,
         owner: &str,
         method: &syn::ImplItemFn,
-        context: &RustSourceContext,
         items: &[Item],
         types: &mut Vec<TypeScriptType<RustTypeTranspiledIntoTs>>,
+        taken: &mut BTreeSet<String>,
     ) -> Result<String, Box<dyn Error>> {
         let has_receiver = method
             .sig
@@ -339,12 +372,14 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
             .iter()
             .any(|input| matches!(input, FnArg::Receiver(_)));
 
-        let type_transpiler =
-            TypeTranspiler::new(self.semantic_items, &[], context, self.environment);
+        let type_transpiler = TypeTranspiler::new(self.semantic_items, &[], self.environment);
+
+        self.validate_parameters(owner, &method.sig)?;
 
         let mut emitter = TypeScriptExpressionEmitter::new(
             owner.to_owned(),
             items,
+            &method.block,
             &method.sig,
             &type_transpiler,
         );
@@ -364,7 +399,7 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
                         .into());
                     };
 
-                    let generated = self.transpile_signature_type(owner, &argument.ty, context)?;
+                    let generated = self.transpile_signature_type(owner, &argument.ty)?;
 
                     let name = emitter.parameter_name(&identifier.ident.to_string());
 
@@ -386,7 +421,7 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
                 ) {
                     "void".to_owned()
                 } else {
-                    let generated = self.transpile_signature_type(owner, rust_type, context)?;
+                    let generated = self.transpile_signature_type(owner, rust_type)?;
 
                     let result = generated.expression().to_owned();
 
@@ -405,11 +440,7 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
             return_type
         };
 
-        let visibility = if matches!(method.vis, Visibility::Inherited) {
-            "private"
-        } else {
-            "public"
-        };
+        let visibility = Self::visibility(&method.vis);
 
         let static_keyword = if has_receiver { "" } else { " static" };
 
@@ -421,6 +452,20 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
 
         let mut body = emitter.block_with_tail(&method.block, 4, returns_value)?;
 
+        taken.extend(emitter.taken_names());
+
+        /* A BTree collection received from JavaScript may be in any order. */
+        for input in &method.sig.inputs {
+            if let FnArg::Typed(argument) = input
+                && let Pat::Ident(identifier) = argument.pat.as_ref()
+                && RustExpressionTypes::is_ordered(items, owner, &argument.ty)
+            {
+                let name = emitter.parameter_name(&identifier.ident.to_string());
+
+                body = format!("    \u{1}rustBTreeOrder\u{1}({name});\n{body}");
+            }
+        }
+
         types.extend(
             emitter
                 .numeric_types()
@@ -429,26 +474,26 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
                 .map(RustTypeTranspiledIntoTs::typescript_type),
         );
 
-        if body.contains("__rust_result.take(") {
-            let ReturnType::Type(_, rust_return_type) = &method.sig.output else {
-                return Err("question-mark propagation requires Option or Result".into());
-            };
+        if let Some(boundary_name) = emitter.boundary() {
+            let rust_return_type = emitter
+                .resolved_return_type()
+                .ok_or("question-mark propagation requires Option or Result")?;
 
-            let boundary = match syn::Type::type_name(rust_return_type).as_deref() {
+            let boundary = match syn::Type::type_name(&rust_return_type).as_deref() {
                 Some("Result") => {
-                    let error = syn::Type::type_argument(rust_return_type, 1)
+                    let error = syn::Type::type_argument(&rust_return_type, 1)
                         .ok_or("Result requires an error type")?;
 
-                    let error = self.transpile_signature_type(owner, &error, context)?;
+                    let error = self.transpile_signature_type(owner, &error)?;
 
                     let expression = error.expression().to_owned();
 
                     types.push(error);
 
-                    format!("new RustResultBoundary<{expression}>()")
+                    format!("new \u{1}RustResultBoundary\u{1}<{expression}>()")
                 }
 
-                Some("Option") => "new RustOptionBoundary()".to_owned(),
+                Some("Option") => "new \u{1}RustOptionBoundary\u{1}()".to_owned(),
 
                 _ => {
                     return Err("unsupported question-mark propagation return type".into());
@@ -461,21 +506,61 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
                 .collect::<String>();
 
             body = format!(
-                "    const __rust_result = {boundary};\n\
+                "    const {boundary_name} = {boundary};\n\
                  \x20   try {{\n\
                  {statements}\
                  \x20   }} catch (error) {{\n\
-                 \x20     return __rust_result.recover(error);\n\
+                 \x20     return {boundary_name}.recover(error);\n\
                  \x20   }}\n"
             );
         }
 
         Ok(format!(
             "  {visibility}{static_keyword}{async_keyword} {}({}): {return_type} {{\n{}  }}\n",
-            str::method_name(&method.sig.ident.to_string(),),
+            str::source_name(&method.sig.ident.to_string()),
             parameters.join(", "),
             body,
         ))
+    }
+
+    /* By-value and by-reference parameters must keep Rust's aliasing. */
+    fn validate_parameters(
+        &self,
+        owner: &str,
+        signature: &syn::Signature,
+    ) -> Result<(), Box<dyn Error>> {
+        let types = RustExpressionTypes::new(self.semantic_items, owner.to_owned(), signature);
+
+        for input in &signature.inputs {
+            let FnArg::Typed(argument) = input else {
+                continue;
+            };
+
+            if let Type::Reference(reference) = argument.ty.as_ref()
+                && reference.mutability.is_some()
+                && types.operand_of(&reference.elem).has_value_identity()
+            {
+                return Err(format!(
+                    "{owner}::{} mutates a primitive through a reference",
+                    signature.ident
+                )
+                .into());
+            }
+
+            if matches!(argument.pat.as_ref(), Pat::Ident(pattern) if pattern.mutability.is_some())
+                && types
+                    .canonical(&argument.ty)
+                    .is_some_and(|ty| types.is_copy_composite(&ty))
+            {
+                return Err(format!(
+                    "{owner}::{} mutates a copied composite parameter",
+                    signature.ident
+                )
+                .into());
+            }
+        }
+
+        Ok(())
     }
 
     fn validate_serialized_structure(
@@ -543,11 +628,9 @@ impl<'a> TypeScriptBehaviorEmitter<'a> {
         &self,
         owner: &str,
         rust_type: &Type,
-        context: &RustSourceContext,
     ) -> Result<TypeScriptType<RustTypeTranspiledIntoTs>, Box<dyn Error>> {
         let mut generated =
-            TypeTranspiler::new(self.semantic_items, &[], context, self.environment)
-                .transpile(rust_type)?;
+            TypeTranspiler::new(self.semantic_items, &[], self.environment).transpile(rust_type)?;
 
         generated.replace_named_type("Self", owner);
 

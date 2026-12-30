@@ -1,6 +1,6 @@
 use syn::Item;
 
-use crate::ecosystem_rust::{RustReachability, RustSyntax};
+use crate::ecosystem_rust::RustReachability;
 
 pub(crate) struct RustProgram {
     items: Vec<Item>,
@@ -8,13 +8,7 @@ pub(crate) struct RustProgram {
 }
 
 impl RustProgram {
-    pub(crate) fn from_syntax(syntax: RustSyntax) -> Self {
-        let mut items = Vec::new();
-
-        for file in syntax.into_files() {
-            file.items.flatten_into(&mut items);
-        }
-
+    pub(crate) fn new(items: Vec<Item>) -> Self {
         let reachability = RustReachability::analyse(&items);
 
         Self {
@@ -29,29 +23,5 @@ impl RustProgram {
 
     pub(crate) fn reachability(&self) -> &RustReachability {
         &self.reachability
-    }
-}
-
-pub(crate) trait FlattenItems {
-    fn flatten_into(self, output: &mut Vec<Item>);
-}
-
-impl FlattenItems for Vec<Item> {
-    fn flatten_into(self, output: &mut Vec<Item>) {
-        for item in self {
-            match item {
-                Item::Mod(mut module) => {
-                    if let Some((_, nested)) = module.content.take() {
-                        nested.flatten_into(output);
-                    }
-
-                    output.push(Item::Mod(module));
-                }
-
-                item => {
-                    output.push(item);
-                }
-            }
-        }
     }
 }

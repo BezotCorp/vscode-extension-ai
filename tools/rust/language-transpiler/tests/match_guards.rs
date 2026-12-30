@@ -69,12 +69,12 @@ assert.equal(Classifier.classify({ Value: true }), 'positive');
 assert.equal(Classifier.classify({ Value: false }), 'negative');
 assert.equal(Classifier.classify('Missing'), 'missing');
 
-assert.equal(Classifier.guardedWildcard('Missing', true), 'enabled');
-assert.equal(Classifier.guardedWildcard('Missing', false), 'disabled');
+assert.equal(Classifier.guarded_wildcard('Missing', true), 'enabled');
+assert.equal(Classifier.guarded_wildcard('Missing', false), 'disabled');
 
-assert.equal(Classifier.classifyStatement({ Value: true }), 'positive');
-assert.equal(Classifier.classifyStatement({ Value: false }), 'negative');
-assert.equal(Classifier.classifyStatement('Missing'), 'missing');
+assert.equal(Classifier.classify_statement({ Value: true }), 'positive');
+assert.equal(Classifier.classify_statement({ Value: false }), 'negative');
+assert.equal(Classifier.classify_statement('Missing'), 'missing');
 "#,
         ],
     );

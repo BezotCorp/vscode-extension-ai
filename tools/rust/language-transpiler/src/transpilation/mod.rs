@@ -5,7 +5,8 @@ pub(crate) use transpilation_engine::TranspilationEngine;
 
 pub(crate) use rust_to_ts::{
     BehaviorEmission, CargoPackageJson, Config, ConfiguredEnvironment, CrateConfiguration,
-    ExecutableEntry, LinkedDependencies, LiteralExpression, RuntimeRequirements, RustToTsEngine,
-    SemanticItems, TranspiledPackage, TypeScriptBehaviorEmitter, TypeScriptDefaultMethod,
-    TypeScriptEmitter, TypeScriptExpressionEmitter, TypeScriptImports, TypeTranspiler,
+    EnumRepresentation, ExecutableEntry, LinkedDependencies, LiteralExpression,
+    RuntimeRequirements, RustToTsEngine, SemanticItems, TranspiledPackage,
+    TypeScriptBehaviorEmitter, TypeScriptDefaultMethod, TypeScriptEmitter,
+    TypeScriptExpressionEmitter, TypeScriptImports, TypeTranspiler,
 };

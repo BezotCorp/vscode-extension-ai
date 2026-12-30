@@ -125,102 +125,102 @@ const pointer = (value) => pointerBits <= 32
 import assert from 'node:assert/strict';
 import { IntegerCasts } from './dist/index.js';
 
-assert.equal(IntegerCasts.narrowUnsigned(255), 255);
-assert.equal(IntegerCasts.narrowUnsigned(256), 0);
-assert.equal(IntegerCasts.narrowUnsigned(65535), 255);
+assert.equal(IntegerCasts.narrow_unsigned(255), 255);
+assert.equal(IntegerCasts.narrow_unsigned(256), 0);
+assert.equal(IntegerCasts.narrow_unsigned(65535), 255);
 
-assert.equal(IntegerCasts.reinterpretSigned(127), 127);
-assert.equal(IntegerCasts.reinterpretSigned(128), -128);
-assert.equal(IntegerCasts.reinterpretSigned(255), -1);
+assert.equal(IntegerCasts.reinterpret_signed(127), 127);
+assert.equal(IntegerCasts.reinterpret_signed(128), -128);
+assert.equal(IntegerCasts.reinterpret_signed(255), -1);
 
-assert.equal(IntegerCasts.reinterpretUnsigned(-1), 255);
-assert.equal(IntegerCasts.reinterpretUnsigned(-128), 128);
-assert.equal(IntegerCasts.reinterpretUnsigned(127), 127);
+assert.equal(IntegerCasts.reinterpret_unsigned(-1), 255);
+assert.equal(IntegerCasts.reinterpret_unsigned(-128), 128);
+assert.equal(IntegerCasts.reinterpret_unsigned(127), 127);
 
-assert.equal(IntegerCasts.widenSigned(-128), -128);
-assert.equal(IntegerCasts.widenSigned(127), 127);
+assert.equal(IntegerCasts.widen_signed(-128), -128);
+assert.equal(IntegerCasts.widen_signed(127), 127);
 
-assert.equal(IntegerCasts.widenUnsigned(4294967295), 4294967295n);
-assert.equal(IntegerCasts.widenIntoSigned(4294967295), 4294967295n);
+assert.equal(IntegerCasts.widen_unsigned(4294967295), 4294967295n);
+assert.equal(IntegerCasts.widen_into_signed(4294967295), 4294967295n);
 
-assert.equal(IntegerCasts.narrowBigint(4294967296n), 0);
-assert.equal(IntegerCasts.narrowBigint((1n << 128n) - 1n), 4294967295);
+assert.equal(IntegerCasts.narrow_bigint(4294967296n), 0);
+assert.equal(IntegerCasts.narrow_bigint((1n << 128n) - 1n), 4294967295);
 
-assert.equal(IntegerCasts.reinterpretBigint((1n << 128n) - 1n), -1n);
-assert.equal(IntegerCasts.reinterpretBigint(1n << 127n), -(1n << 127n));
+assert.equal(IntegerCasts.reinterpret_bigint((1n << 128n) - 1n), -1n);
+assert.equal(IntegerCasts.reinterpret_bigint(1n << 127n), -(1n << 127n));
 
-assert.equal(IntegerCasts.widenNegative(-1), (1n << 128n) - 1n);
-assert.equal(IntegerCasts.widenNegative(-128), (1n << 128n) - 128n);
+assert.equal(IntegerCasts.widen_negative(-1), (1n << 128n) - 1n);
+assert.equal(IntegerCasts.widen_negative(-128), (1n << 128n) - 128n);
 
 assert.equal(IntegerCasts.chained(255), -1);
 assert.equal(IntegerCasts.chained(256), 0);
 
 assert.equal(IntegerCasts.identity(18446744073709551615n), 18446744073709551615n);
 
-assert.equal(IntegerCasts.checkedAfterCast(256), 1);
-assert.equal(IntegerCasts.checkedAfterCast(255), null);
+assert.equal(IntegerCasts.checked_after_cast(256), 1);
+assert.equal(IntegerCasts.checked_after_cast(255), null);
 
-assert.equal(IntegerCasts.floatToUnsigned(42.9), 42);
-assert.equal(IntegerCasts.floatToUnsigned(-42.9), 0);
-assert.equal(IntegerCasts.floatToUnsigned(256), 255);
-assert.equal(IntegerCasts.floatToUnsigned(Infinity), 255);
-assert.equal(IntegerCasts.floatToUnsigned(-Infinity), 0);
-assert.equal(IntegerCasts.floatToUnsigned(NaN), 0);
+assert.equal(IntegerCasts.float_to_unsigned(42.9), 42);
+assert.equal(IntegerCasts.float_to_unsigned(-42.9), 0);
+assert.equal(IntegerCasts.float_to_unsigned(256), 255);
+assert.equal(IntegerCasts.float_to_unsigned(Infinity), 255);
+assert.equal(IntegerCasts.float_to_unsigned(-Infinity), 0);
+assert.equal(IntegerCasts.float_to_unsigned(NaN), 0);
 
-assert.equal(IntegerCasts.floatToSigned(-42.9), -42);
-assert.equal(IntegerCasts.floatToSigned(-129), -128);
-assert.equal(IntegerCasts.floatToSigned(128), 127);
-assert.equal(IntegerCasts.floatToSigned(Infinity), 127);
-assert.equal(IntegerCasts.floatToSigned(-Infinity), -128);
-assert.equal(IntegerCasts.floatToSigned(NaN), 0);
+assert.equal(IntegerCasts.float_to_signed(-42.9), -42);
+assert.equal(IntegerCasts.float_to_signed(-129), -128);
+assert.equal(IntegerCasts.float_to_signed(128), 127);
+assert.equal(IntegerCasts.float_to_signed(Infinity), 127);
+assert.equal(IntegerCasts.float_to_signed(-Infinity), -128);
+assert.equal(IntegerCasts.float_to_signed(NaN), 0);
 
-assert.equal(IntegerCasts.floatToWide(Infinity), (1n << 128n) - 1n);
-assert.equal(IntegerCasts.floatToWide(-Infinity), 0n);
-assert.equal(IntegerCasts.floatToWide(NaN), 0n);
-assert.equal(IntegerCasts.floatToWide(2 ** 100), 1n << 100n);
+assert.equal(IntegerCasts.float_to_wide(Infinity), (1n << 128n) - 1n);
+assert.equal(IntegerCasts.float_to_wide(-Infinity), 0n);
+assert.equal(IntegerCasts.float_to_wide(NaN), 0n);
+assert.equal(IntegerCasts.float_to_wide(2 ** 100), 1n << 100n);
 
-assert.equal(IntegerCasts.singleToInteger(Math.fround(42.9)), 42);
-assert.equal(IntegerCasts.singleToInteger(Math.fround(-42.9)), -42);
+assert.equal(IntegerCasts.single_to_integer(Math.fround(42.9)), 42);
+assert.equal(IntegerCasts.single_to_integer(Math.fround(-42.9)), -42);
 
-assert.equal(IntegerCasts.booleanToInteger(false), 0);
-assert.equal(IntegerCasts.booleanToInteger(true), 1);
+assert.equal(IntegerCasts.boolean_to_integer(false), 0);
+assert.equal(IntegerCasts.boolean_to_integer(true), 1);
 
-assert.equal(IntegerCasts.integerToSingle(16777216n), 16777216);
-assert.equal(IntegerCasts.integerToSingle(16777217n), 16777216);
-assert.equal(IntegerCasts.integerToSingle(16777219n), 16777220);
+assert.equal(IntegerCasts.integer_to_single(16777216n), 16777216);
+assert.equal(IntegerCasts.integer_to_single(16777217n), 16777216);
+assert.equal(IntegerCasts.integer_to_single(16777219n), 16777220);
 
 // An intermediate f64 rounding would lose the final bit
 // and produce an incorrect f32 result.
 const halfway = (1n << 100n) + (1n << 76n);
 
-assert.equal(IntegerCasts.integerToSingle(halfway), 2 ** 100);
+assert.equal(IntegerCasts.integer_to_single(halfway), 2 ** 100);
 assert.equal(
-  IntegerCasts.integerToSingle(halfway + 1n),
+  IntegerCasts.integer_to_single(halfway + 1n),
   2 ** 100 + 2 ** 77,
 );
 
 assert.equal(
-  IntegerCasts.integerToSingle((1n << 128n) - 1n),
+  IntegerCasts.integer_to_single((1n << 128n) - 1n),
   Infinity,
 );
 
-assert.equal(IntegerCasts.integerToDouble(-(1n << 100n)), -(2 ** 100));
+assert.equal(IntegerCasts.integer_to_double(-(1n << 100n)), -(2 ** 100));
 
-assert.equal(IntegerCasts.doubleToSingle(0.1), Math.fround(0.1));
-assert.equal(IntegerCasts.doubleToSingle(Infinity), Infinity);
-assert.ok(Number.isNaN(IntegerCasts.doubleToSingle(NaN)));
-assert.ok(Object.is(IntegerCasts.doubleToSingle(-0), -0));
-assert.ok(Object.is(IntegerCasts.singleToDouble(-0), -0));
-assert.ok(Object.is(IntegerCasts.floatToSigned(-0), 0));
+assert.equal(IntegerCasts.double_to_single(0.1), Math.fround(0.1));
+assert.equal(IntegerCasts.double_to_single(Infinity), Infinity);
+assert.ok(Number.isNaN(IntegerCasts.double_to_single(NaN)));
+assert.ok(Object.is(IntegerCasts.double_to_single(-0), -0));
+assert.ok(Object.is(IntegerCasts.single_to_double(-0), -0));
+assert.ok(Object.is(IntegerCasts.float_to_signed(-0), 0));
 
-assert.equal(IntegerCasts.singleToDouble(Math.fround(0.1)), Math.fround(0.1));
+assert.equal(IntegerCasts.single_to_double(Math.fround(0.1)), Math.fround(0.1));
 
 assert.equal(
-  IntegerCasts.integerToPointer(1n << BigInt(pointerBits)),
+  IntegerCasts.integer_to_pointer(1n << BigInt(pointerBits)),
   pointer(0),
 );
 assert.equal(
-  IntegerCasts.pointerToSigned(pointer((1n << BigInt(pointerBits)) - 1n)),
+  IntegerCasts.pointer_to_signed(pointer((1n << BigInt(pointerBits)) - 1n)),
   pointer(-1),
 );
 "#

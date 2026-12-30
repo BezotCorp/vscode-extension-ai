@@ -2,10 +2,7 @@ use std::collections::BTreeSet;
 
 use syn::Item;
 
-use crate::{
-    ecosystem_rust::{RustIdentifier, RustTypeMembers},
-    language_mappings::RustName,
-};
+use crate::ecosystem_rust::{RustIdentifier, RustTypeMembers};
 
 pub(crate) trait SemanticItems {
     fn typescript_field_name(&self, owner: &str, source: &str) -> String;
@@ -21,7 +18,12 @@ impl SemanticItems for [Item] {
 
         let members = RustTypeMembers::from_items(self, owner);
 
-        methods.extend(members.methods().iter().map(|name| str::method_name(name)));
+        methods.extend(
+            members
+                .methods()
+                .iter()
+                .map(|name| str::source_name(name).to_owned()),
+        );
 
         if members.derives_default() {
             methods.insert("default".to_owned());

@@ -8,7 +8,7 @@ pub(crate) use for_typescript::{
     TypeScriptValidator, WebSocketHandshake, WebSocketTransport,
 };
 pub(crate) use language::{
-    IndexFile, TypeScriptFile, TypeScriptGenerics, TypeScriptIdentifiers, TypeScriptImport,
-    TypeScriptText, TypeScriptType,
+    ImportedSymbol, IndexFile, TypeScriptFile, TypeScriptGenerics, TypeScriptIdentifiers,
+    TypeScriptImport, TypeScriptReference, TypeScriptText, TypeScriptType,
 };
 pub(crate) use package::{TypeScriptConfig, TypeScriptPackageJson};

@@ -135,44 +135,44 @@ const map = () => new Map([
   ['second', true],
 ]);
 
-assert.equal(Operations.mapGet(map(), 'first'), false);
-assert.equal(Operations.mapGet(map(), 'second'), true);
-assert.equal(Operations.mapGet(map(), 'missing'), null);
+assert.equal(Operations.map_get(map(), 'first'), false);
+assert.equal(Operations.map_get(map(), 'second'), true);
+assert.equal(Operations.map_get(map(), 'missing'), null);
 
-assert.equal(Operations.mapInsert(map(), 'first', true), false);
-assert.equal(Operations.mapInsert(map(), 'second', false), true);
-assert.equal(Operations.mapInsert(map(), 'new', false), null);
+assert.equal(Operations.map_insert(map(), 'first', true), false);
+assert.equal(Operations.map_insert(map(), 'second', false), true);
+assert.equal(Operations.map_insert(map(), 'new', false), null);
 
-assert.equal(Operations.mapRemove(map(), 'first'), false);
-assert.equal(Operations.mapRemove(map(), 'second'), true);
-assert.equal(Operations.mapRemove(map(), 'missing'), null);
+assert.equal(Operations.map_remove(map(), 'first'), false);
+assert.equal(Operations.map_remove(map(), 'second'), true);
+assert.equal(Operations.map_remove(map(), 'missing'), null);
 
-assert.equal(Operations.mapContains(map(), 'first'), true);
-assert.equal(Operations.mapContains(map(), 'missing'), false);
+assert.equal(Operations.map_contains(map(), 'first'), true);
+assert.equal(Operations.map_contains(map(), 'missing'), false);
 
-assert.equal(Operations.mapLength(map()), 2n);
-assert.equal(Operations.mapLength(new Map()), 0n);
-assert.equal(Operations.mapEmpty(map()), false);
-assert.equal(Operations.mapEmpty(new Map()), true);
-assert.deepEqual(Operations.mapClear(map()), new Map());
+assert.equal(Operations.map_length(map()), 2n);
+assert.equal(Operations.map_length(new Map()), 0n);
+assert.equal(Operations.map_empty(map()), false);
+assert.equal(Operations.map_empty(new Map()), true);
+assert.deepEqual(Operations.map_clear(map()), new Map());
 
-assert.equal(Operations.treeGet(map(), 'first'), false);
-assert.equal(Operations.treeGet(map(), 'missing'), null);
-assert.equal(Operations.treeRemove(map(), 'first'), false);
-assert.equal(Operations.treeRemove(map(), 'missing'), null);
-assert.equal(Operations.treeLength(map()), 2n);
+assert.equal(Operations.tree_get(map(), 'first'), false);
+assert.equal(Operations.tree_get(map(), 'missing'), null);
+assert.equal(Operations.tree_remove(map(), 'first'), false);
+assert.equal(Operations.tree_remove(map(), 'missing'), null);
+assert.equal(Operations.tree_length(map()), 2n);
 
 const set = () => new Set(['first', 'second']);
 
-assert.equal(Operations.setContains(set(), 'first'), true);
-assert.equal(Operations.setContains(set(), 'missing'), false);
-assert.equal(Operations.setRemove(set(), 'first'), true);
-assert.equal(Operations.setRemove(set(), 'missing'), false);
-assert.equal(Operations.setLength(set()), 2n);
-assert.equal(Operations.setLength(new Set()), 0n);
-assert.equal(Operations.setEmpty(set()), false);
-assert.equal(Operations.setEmpty(new Set()), true);
-assert.deepEqual(Operations.setClear(set()), new Set());
+assert.equal(Operations.set_contains(set(), 'first'), true);
+assert.equal(Operations.set_contains(set(), 'missing'), false);
+assert.equal(Operations.set_remove(set(), 'first'), true);
+assert.equal(Operations.set_remove(set(), 'missing'), false);
+assert.equal(Operations.set_length(set()), 2n);
+assert.equal(Operations.set_length(new Set()), 0n);
+assert.equal(Operations.set_empty(set()), false);
+assert.equal(Operations.set_empty(new Set()), true);
+assert.deepEqual(Operations.set_clear(set()), new Set());
 
 assert.equal(Operations.contains('aé😀z', 'é😀'), true);
 assert.equal(Operations.contains('aé😀z', '😀z'), true);
@@ -181,17 +181,17 @@ assert.equal(Operations.contains('abc', ''), true);
 assert.equal(Operations.contains('', ''), true);
 assert.equal(Operations.contains('', 'a'), false);
 
-assert.equal(Operations.startsWith('é😀z', 'é😀'), true);
-assert.equal(Operations.startsWith('é😀z', '😀'), false);
-assert.equal(Operations.startsWith('abc', ''), true);
+assert.equal(Operations.starts_with('é😀z', 'é😀'), true);
+assert.equal(Operations.starts_with('é😀z', '😀'), false);
+assert.equal(Operations.starts_with('abc', ''), true);
 
-assert.equal(Operations.endsWith('aé😀', 'é😀'), true);
-assert.equal(Operations.endsWith('aé😀', 'é'), false);
-assert.equal(Operations.endsWith('abc', ''), true);
+assert.equal(Operations.ends_with('aé😀', 'é😀'), true);
+assert.equal(Operations.ends_with('aé😀', 'é'), false);
+assert.equal(Operations.ends_with('abc', ''), true);
 
-assert.equal(Operations.stringEmpty(''), true);
-assert.equal(Operations.stringEmpty(' '), false);
-assert.equal(Operations.stringEmpty('😀'), false);
+assert.equal(Operations.string_empty(''), true);
+assert.equal(Operations.string_empty(' '), false);
+assert.equal(Operations.string_empty('😀'), false);
 "#,
         ],
     );

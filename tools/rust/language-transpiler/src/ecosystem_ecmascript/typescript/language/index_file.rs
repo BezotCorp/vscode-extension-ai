@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use crate::ecosystem_ecmascript::{TypeScriptFile, TypeScriptImport};
 
@@ -7,6 +10,7 @@ pub(crate) struct IndexFile<'a, D> {
     files: &'a [TypeScriptFile<D>],
     value_exports: &'a BTreeSet<String>,
     executable: bool,
+    exported: Option<&'a BTreeMap<String, BTreeSet<String>>>,
     re_exports: Vec<String>,
 }
 
@@ -20,8 +24,14 @@ impl<'a, D> IndexFile<'a, D> {
             files,
             value_exports,
             executable,
+            exported: None,
             re_exports: Vec::new(),
         }
+    }
+
+    /* Only public types are re-exported, under each of their public names. */
+    pub(crate) fn restrict_to(&mut self, exported: &'a BTreeMap<String, BTreeSet<String>>) {
+        self.exported = Some(exported);
     }
 
     pub(crate) fn re_export_all(&mut self, module: &str) {
@@ -42,11 +52,21 @@ impl<'a, D> IndexFile<'a, D> {
             return "export {};\n".to_owned();
         }
 
-        let mut lines = self
-            .files
-            .iter()
-            .map(|file| self.export_of(file.type_name(), file.path()))
-            .collect::<Vec<_>>();
+        let mut lines = Vec::new();
+
+        for file in self.files {
+            let symbol = file.type_name();
+
+            match self.exported {
+                Some(exported) => {
+                    for name in exported.get(symbol).into_iter().flatten() {
+                        lines.push(self.export_of(symbol, name, file.path()));
+                    }
+                }
+
+                None => lines.push(self.export_of(symbol, symbol, file.path())),
+            }
+        }
 
         lines.extend(self.re_exports.iter().cloned());
 
@@ -57,16 +77,22 @@ impl<'a, D> IndexFile<'a, D> {
         }
     }
 
-    fn export_of(&self, type_name: &str, path: &Path) -> String {
+    fn export_of(&self, symbol: &str, name: &str, path: &Path) -> String {
         let stem = path
             .file_stem()
             .and_then(|value| value.to_str())
             .expect("generated TypeScript filename");
 
-        if self.value_exports.contains(type_name) {
-            format!("export {{ {type_name} }} from \"./{stem}.js\";")
+        let clause = if symbol == name {
+            symbol.to_owned()
         } else {
-            format!("export type {{ {type_name} }} from \"./{stem}.js\";")
+            format!("{symbol} as {name}")
+        };
+
+        if self.value_exports.contains(symbol) {
+            format!("export {{ {clause} }} from \"./{stem}.js\";")
+        } else {
+            format!("export type {{ {clause} }} from \"./{stem}.js\";")
         }
     }
 }

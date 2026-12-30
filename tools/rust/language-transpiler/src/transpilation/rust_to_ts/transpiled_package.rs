@@ -1,11 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    error::Error,
-    path::{Path, PathBuf},
-    rc::Rc,
-};
-
-use syn::Item;
+use std::{collections::BTreeSet, error::Error, path::Path, rc::Rc};
 
 use crate::{
     ecosystem_ecmascript::{JsEnvironment, TypeChecker, TypeScriptValidator},
@@ -20,8 +13,6 @@ pub(crate) struct TranspiledPackage {
     distribution: bool,
     environments: Vec<Option<JsEnvironment>>,
     variants: Vec<(Option<JsEnvironment>, TranspiledPackage)>,
-    semantic_items: BTreeMap<PathBuf, Vec<Item>>,
-    public_types: BTreeSet<String>,
     strict_types: BTreeSet<RustTypeTranspiledIntoTs>,
 }
 
@@ -51,8 +42,6 @@ impl TranspiledPackage {
 
     pub(crate) fn new(
         directory: GeneratedDirectory,
-        semantic_items: BTreeMap<PathBuf, Vec<Item>>,
-        public_types: BTreeSet<String>,
         strict_types: BTreeSet<RustTypeTranspiledIntoTs>,
     ) -> Self {
         Self {
@@ -60,8 +49,6 @@ impl TranspiledPackage {
             distribution: false,
             environments: Vec::new(),
             variants: Vec::new(),
-            semantic_items,
-            public_types,
             strict_types,
         }
     }
@@ -162,30 +149,16 @@ impl TranspiledPackage {
             self
         };
 
-        selected.link_metadata(name, dependencies)?;
+        selected.link_metadata(name, dependencies);
 
         dependencies.add_directory(Rc::clone(&self.directory));
 
         Ok(())
     }
 
-    fn link_metadata(
-        &self,
-        name: &str,
-        dependencies: &mut LinkedDependencies,
-    ) -> Result<(), Box<dyn Error>> {
-        for symbol in &self.public_types {
-            dependencies.add_type_module(symbol.clone(), name)?;
-        }
-
+    fn link_metadata(&self, name: &str, dependencies: &mut LinkedDependencies) {
         for strict_type in &self.strict_types {
             dependencies.add_strict_type(*strict_type, name);
         }
-
-        for (source, items) in &self.semantic_items {
-            dependencies.add_semantic_items(source.clone(), items.clone());
-        }
-
-        Ok(())
     }
 }

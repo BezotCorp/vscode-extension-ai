@@ -64,3 +64,34 @@ fn generates_inventory_executable() {
 
     assert!(String::from_utf8_lossy(&overflow.stderr).contains("QuantityOverflow"),);
 }
+
+#[test]
+fn rejects_several_binary_targets() {
+    let environment = TestEnvironment::prepare(&["rust", "cargo", "library"]);
+
+    environment.write(
+        "src/lib.rs",
+        r#"
+pub struct Operations;
+"#,
+    );
+
+    environment.write(
+        "src/bin/first.rs",
+        r#"
+fn main() {}
+"#,
+    );
+
+    environment.write(
+        "src/bin/second.rs",
+        r#"
+fn main() {}
+"#,
+    );
+
+    environment.configure(&[(".", "generated")]);
+    environment.assert_rejection("generate", "target");
+
+    assert!(!environment.path("generated").exists());
+}

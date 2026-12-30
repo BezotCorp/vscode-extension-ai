@@ -35,10 +35,10 @@ export function rustVecTruncate<T>(
   return null;
 }
 
-export function rustIndex<T>(
-  values: readonly T[],
+export function rustPosition(
+  values: readonly unknown[],
   index: number | bigint,
-): T {
+): number {
   const position = Number(usize.fromInteger(index));
 
   if (
@@ -48,6 +48,15 @@ export function rustIndex<T>(
   ) {
     throw new RangeError("Rust index out of bounds");
   }
+
+  return position;
+}
+
+export function rustIndex<T>(
+  values: readonly T[],
+  index: number | bigint,
+): T {
+  const position = rustPosition(values, index);
 
   if (!(position in values)) {
     throw new TypeError("Invalid sparse Rust vector");
