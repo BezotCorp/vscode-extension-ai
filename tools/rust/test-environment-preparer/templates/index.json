@@ -19,5 +19,12 @@
     "description": "Cargo workspace containing a domain library, an application library and an executable.",
     "arguments": ["rust", "cargo", "workspace"],
     "path": "rust/cargo/order-management"
+  },
+  {
+    "id": "019b7130-8971-7dc7-9c73-811836ca372e",
+    "name": "Cargo validation project",
+    "description": "Small standalone Rust library used by semantic code tool integration tests.",
+    "arguments": ["rust", "cargo", "validation"],
+    "path": "rust/cargo/validation-project"
   }
 ]
