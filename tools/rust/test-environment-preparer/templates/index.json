@@ -26,5 +26,12 @@
     "description": "Small standalone Rust library used by semantic code tool integration tests.",
     "arguments": ["rust", "cargo", "validation"],
     "path": "rust/cargo/validation-project"
+  },
+  {
+    "id": "01a2b4f5-d787-7e91-9a52-836bc174e205",
+    "name": "Filesystem permissions",
+    "description": "Controlled filesystem containing ordinary and protected resources for permission integration tests.",
+    "arguments": ["filesystem", "permissions"],
+    "path": "filesystem/permissions"
   }
 ]
