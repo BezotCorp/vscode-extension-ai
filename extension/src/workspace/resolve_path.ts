@@ -97,6 +97,10 @@ async function chooseRoot(
 }
 
 function resolveRelative(root: vscode.Uri, inputPath: string): vscode.Uri {
+  if (root.scheme === 'file') {
+    return vscode.Uri.file(path.resolve(root.fsPath, normalizeInput(inputPath)));
+  }
+
   const resolvedPath = path.posix.resolve(root.path, normalizeInput(inputPath));
 
   return root.with({
@@ -130,7 +134,11 @@ async function canonicalize(uri: vscode.Uri): Promise<vscode.Uri> {
 async function realPath(target: string): Promise<string> {
   try {
     return await fs.realpath(target);
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      throw error;
+    }
+
     const parent = path.dirname(target);
 
     if (parent === target) {

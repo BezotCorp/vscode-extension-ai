@@ -1,3 +1,12 @@
+dist/index.d.ts
+dist/index.js
+dist/index.js.map
+dist/security_hub_request.d.ts
+dist/security_hub_request.js
+dist/security_hub_request.js.map
+dist/security_hub_response.d.ts
+dist/security_hub_response.js
+dist/security_hub_response.js.map
 package.json
 src/index.ts
 src/security_hub_request.ts

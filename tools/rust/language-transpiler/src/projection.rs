@@ -32,6 +32,38 @@ impl Projection {
             .unwrap_or(false)
     }
 
+    pub(crate) fn synchronization_diagnostic(&self, root: &Path) -> Option<String> {
+        let path = root.join(&self.relative_path);
+
+        let current = match fs::read(&path) {
+            Ok(content) => content,
+            Err(error) => {
+                return Some(format!("cannot read {}: {error}", path.display()));
+            }
+        };
+
+        let expected = self.content.as_bytes();
+
+        if current == expected {
+            return None;
+        }
+
+        let offset = current
+            .iter()
+            .zip(expected.iter())
+            .position(|(actual, expected)| actual != expected)
+            .unwrap_or(current.len().min(expected.len()));
+
+        Some(format!(
+            "{}: first difference at byte {offset}; expected {:?}, actual {:?}; expected size {}, actual size {}",
+            path.display(),
+            expected.get(offset),
+            current.get(offset),
+            expected.len(),
+            current.len(),
+        ))
+    }
+
     pub(crate) fn write(&self, root: &Path) -> std::io::Result<()> {
         let path = root.join(&self.relative_path);
 

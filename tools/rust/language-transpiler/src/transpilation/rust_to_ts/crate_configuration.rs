@@ -11,6 +11,8 @@ use crate::{
 pub(crate) struct CrateConfiguration {
     source: PathBuf,
     output: PathBuf,
+    package: Option<String>,
+    publish: Option<bool>,
     #[serde(default, rename = "runtime")]
     environment: Option<ConfiguredEnvironment>,
     #[serde(skip)]
@@ -26,6 +28,8 @@ impl CrateConfiguration {
         Self {
             source,
             output,
+            package: None,
+            publish: None,
             environment: runtimes.first().copied(),
             runtimes,
         }
@@ -69,6 +73,14 @@ impl CrateConfiguration {
 
     pub(crate) fn source(&self) -> &Path {
         &self.source
+    }
+
+    pub(crate) fn package(&self) -> Option<&str> {
+        self.package.as_deref()
+    }
+
+    pub(crate) fn publish(&self) -> Option<bool> {
+        self.publish
     }
 
     pub(crate) fn output(&self) -> &Path {

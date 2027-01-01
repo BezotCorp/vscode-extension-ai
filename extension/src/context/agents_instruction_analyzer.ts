@@ -1,5 +1,5 @@
 import type { ModelAnalysisClient } from '../analysis/model_analysis_client';
-import type { RepositoryInstruction } from './repository_instruction';
+import { AGENTS_FILE_NAME, createRepositoryInstruction, type RepositoryInstruction } from './repository_instruction';
 import type { RepositoryInstructionAnalysis } from './repository_instruction_analysis';
 import type {
   RepositoryInstructionAnalysisRequest,
@@ -57,7 +57,7 @@ export class AgentsInstructionAnalyzer implements RepositoryInstructionAnalyzer 
     const response = await this.client.analyze(
       SYSTEM_PROMPT,
       `Repository root: ${request.repositoryRoot}
-Source: ${request.source}
+Source: ${AGENTS_FILE_NAME}
 
 ${request.content}`,
       signal,
@@ -87,16 +87,13 @@ function parseAnalysis(response: string): RepositoryInstructionAnalysis {
       throw new Error('Repository instruction analysis contains an invalid instruction');
     }
 
-    const instruction = (value as { instruction?: unknown }).instruction;
+    const instruction = createRepositoryInstruction((value as { instruction?: unknown }).instruction);
 
-    if (typeof instruction !== 'string' || instruction.trim().length === 0) {
+    if (!instruction) {
       throw new Error('Repository instruction analysis contains an empty instruction');
     }
 
-    instructions.push({
-      source: 'AGENTS.md',
-      instruction: instruction.trim(),
-    });
+    instructions.push(instruction);
   }
 
   return { instructions };

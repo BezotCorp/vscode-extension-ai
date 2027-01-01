@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ -f "$FAKE_ROOT/github/published" ]
+
+registry="$4"
+
+case "$registry" in
+  vsce|ovsx) ;;
+  *) exit 1 ;;
+esac
+
+for argument in "$@"; do
+  case "$argument" in
+    *.vsix) package="$argument" ;;
+  esac
+done
+
+name=$(basename "$package")
+
+if [ "$registry:$name" = "${FAIL_PUBLICATION:-}" ]; then
+  echo "registry unavailable" >&2
+  exit 1
+fi
+
+mkdir -p "$FAKE_ROOT/$registry"
+if [ -f "$FAKE_ROOT/$registry/$name" ]; then
+  for argument in "$@"; do
+    if [ "$argument" = --skip-duplicate ]; then
+      exit 0
+    fi
+  done
+
+  echo "package already published" >&2
+  exit 1
+fi
+
+cp "$package" "$FAKE_ROOT/$registry/$name"

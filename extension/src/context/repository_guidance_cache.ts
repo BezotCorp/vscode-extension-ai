@@ -1,13 +1,21 @@
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
 import type { RepositoryGuidanceCacheEntry } from './repository_guidance_cache_entry';
+import { AGENTS_FILE_NAME, createRepositoryInstruction, type RepositoryInstruction } from './repository_instruction';
 
 const CACHE_VERSION = 2;
 
+// The persisted form repeats the file name on the entry and on each instruction. It exists only here.
+type PersistedEntry = Omit<RepositoryGuidanceCacheEntry, 'instructions'> & {
+  source: typeof AGENTS_FILE_NAME;
+  instructions: (RepositoryInstruction & { source: typeof AGENTS_FILE_NAME })[];
+};
+
 type RepositoryGuidanceCacheFile = {
   version: typeof CACHE_VERSION;
-  entries: Record<string, RepositoryGuidanceCacheEntry>;
+  entries: Record<string, PersistedEntry>;
 };
 
 export class RepositoryGuidanceCache {
@@ -33,14 +41,24 @@ export class RepositoryGuidanceCache {
       return undefined;
     }
 
-    return entry;
+    return {
+      sha: entry.sha,
+      analyzerVersion: entry.analyzerVersion,
+      analyzerIdentity: entry.analyzerIdentity,
+      analyzedAt: entry.analyzedAt,
+      instructions: entry.instructions.map(({ instruction }) => ({ instruction })),
+    };
   }
 
   async put(repositoryKey: string, entry: RepositoryGuidanceCacheEntry): Promise<void> {
     const operation = this.saveQueue.then(async () => {
       const cache = await this.load();
 
-      cache.entries[repositoryKey] = entry;
+      cache.entries[repositoryKey] = {
+        source: AGENTS_FILE_NAME,
+        ...entry,
+        instructions: entry.instructions.map(({ instruction }) => ({ source: AGENTS_FILE_NAME, instruction })),
+      };
 
       await this.write(cache);
     });
@@ -74,7 +92,7 @@ export class RepositoryGuidanceCache {
   private async write(cache: RepositoryGuidanceCacheFile): Promise<void> {
     const file = this.filePath();
     const directory = path.dirname(file);
-    const temporary = `${file}.tmp`;
+    const temporary = `${file}.${randomUUID()}.tmp`;
 
     await fs.mkdir(directory, { recursive: true });
 
@@ -121,7 +139,7 @@ function isCacheFile(value: unknown): value is RepositoryGuidanceCacheFile {
   return Object.values(candidate.entries).every(isCacheEntry);
 }
 
-function isCacheEntry(value: unknown): value is RepositoryGuidanceCacheEntry {
+function isCacheEntry(value: unknown): value is PersistedEntry {
   if (!value || typeof value !== 'object') {
     return false;
   }
@@ -136,7 +154,7 @@ function isCacheEntry(value: unknown): value is RepositoryGuidanceCacheEntry {
   };
 
   return (
-    candidate.source === 'AGENTS.md' &&
+    candidate.source === AGENTS_FILE_NAME &&
     isSha256(candidate.sha) &&
     typeof candidate.analyzerVersion === 'string' &&
     candidate.analyzerVersion.length > 0 &&
@@ -158,11 +176,7 @@ function isCachedInstruction(value: unknown): boolean {
     instruction?: unknown;
   };
 
-  return (
-    candidate.source === 'AGENTS.md' &&
-    typeof candidate.instruction === 'string' &&
-    candidate.instruction.trim().length > 0
-  );
+  return candidate.source === AGENTS_FILE_NAME && createRepositoryInstruction(candidate.instruction) !== undefined;
 }
 
 function isSha256(value: unknown): value is string {

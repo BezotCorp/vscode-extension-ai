@@ -14,4 +14,7 @@ if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
 fi
 
 standardizer fix
+cargo run --quiet --locked --package language-transpiler -- generate
 pnpm run check:typescript-libraries
+pnpm run build:typescript-libraries
+git add -A -- libraries/typescript/security-hub libraries/typescript/websocket

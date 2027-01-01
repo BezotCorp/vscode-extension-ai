@@ -3,11 +3,11 @@ import type { McpManager } from '../mcp';
 import type { ToolPermissionInfo } from '../permissions';
 import { createBuiltInTools } from './default_tools';
 import type { FileToolServices } from './local';
-import type { ToolAccessGuard } from './tool_access_guard';
+import type { SecurityService } from './security_service';
 
 // Every tool the AI could use, for the permission manager: the extension's own tools, then each MCP server's.
 export async function listToolPermissions(
-  accessGuard: ToolAccessGuard,
+  accessGuard: SecurityService,
   mcpManager: McpManager,
   files: FileToolServices,
 ): Promise<ToolPermissionInfo[]> {

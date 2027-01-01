@@ -33,15 +33,15 @@ import {
 } from './local';
 import { FileVersionTracker } from './local/filesystem/file_version_tracker';
 import { WebFetchTool } from './remote';
+import type { SecurityService } from './security_service';
 import type { Tool } from './tool';
-import type { ToolAccessGuard } from './tool_access_guard';
 import { ToolRegistry } from './tool_registry';
 
 // Every tool the extension itself provides. There is no tool that runs an arbitrary program or shell command:
 // what the AI can do is exactly this list plus the MCP tools the user configured.
 // `versions` is what the model received of the files during one generation; a new one is made for each.
 export function createBuiltInTools(
-  accessGuard: ToolAccessGuard,
+  accessGuard: SecurityService,
   files: FileToolServices,
   versions = new FileVersionTracker(),
 ): Tool[] {
@@ -91,7 +91,7 @@ export function createBuiltInTools(
 // left out and recorded with its reason, so the model knows it cannot do that and can say so. Whether an operation
 // may run, and whether the user is asked first, is decided later by the access guard.
 export function createDefaultToolRegistry(
-  accessGuard: ToolAccessGuard,
+  accessGuard: SecurityService,
   files: FileToolServices,
   history: readonly FileObservation[] = [],
 ): ToolRegistry {

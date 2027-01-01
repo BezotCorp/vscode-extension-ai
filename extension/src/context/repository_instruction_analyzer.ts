@@ -2,7 +2,6 @@ import type { RepositoryInstructionAnalysis } from './repository_instruction_ana
 
 export type RepositoryInstructionAnalysisRequest = {
   repositoryRoot: string;
-  source: 'AGENTS.md';
   content: string;
 };
 

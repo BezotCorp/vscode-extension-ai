@@ -1,12 +1,13 @@
 import * as path from 'node:path';
-import * as vscode from 'vscode';
 
-import { resolvePath, resourcePath } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import type { SecurityAuthorization, SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { toolFailure, toolSuccess } from '../../tool_result';
+import { authorizeCargoPlans } from './authorize_cargo_plans';
 import { parseCargoOutput } from './cargo_message';
 import { type CargoContext, type CargoMetadataResult, resolveCargoContext } from './cargo_metadata';
-import { isNodeSourcePath, type NodeContext, nodeTestScript, resolveNodeContext } from './node_project';
+import type { CodePathPlan } from './code_path_plan';
+import { type NodeContext, nodeTestScript } from './node_project';
+import { resolveCodePathPlan } from './resolve_code_path_plan';
 import { runCargoTest } from './run_cargo_test';
 import { runNodeTest } from './run_node_script_common';
 import type { CodeTestResult, FailedCodeTest } from './test_code_types';
@@ -30,13 +31,6 @@ type NodeRequestedPath = {
 type RequestedPath = RustRequestedPath | NodeRequestedPath;
 
 type CargoMetadataFailure = Exclude<CargoMetadataResult, { status: 'success' }>;
-
-type ResolutionFailure =
-  | CargoMetadataFailure
-  | {
-      status: 'failed';
-      message: string;
-    };
 
 type RustGroup = {
   kind: 'rust';
@@ -83,7 +77,7 @@ export class TestCodeTool implements Tool {
     required: ['paths'],
   };
 
-  constructor(private readonly accessGuard: ToolAccessGuard) {}
+  constructor(private readonly accessGuard: SecurityService) {}
 
   async execute(input: unknown, context?: ToolExecutionContext): Promise<ToolExecutionResult> {
     const paths = readPaths(input);
@@ -97,16 +91,63 @@ export class TestCodeTool implements Tool {
       });
     }
 
-    const requested: RequestedPath[] = [];
+    const plans: CodePathPlan[] = [];
 
     for (const inputPath of paths) {
-      const resolved = await this.resolveRequestedPath(inputPath, context?.signal);
+      const planned = await resolveCodePathPlan(inputPath);
 
-      if ('status' in resolved) {
-        return metadataFailure(this.id, inputPath, resolved);
+      if ('status' in planned) {
+        return metadataFailure(this.id, inputPath, planned);
       }
 
-      requested.push(resolved);
+      plans.push(planned);
+    }
+
+    const cargoAuthorization = await authorizeCargoPlans(
+      this.accessGuard,
+      this,
+      plans,
+      'test the requested Rust code',
+      'Cargo metadata may resolve dependencies and update the lockfile. Project-controlled build scripts, procedural macros and compiler wrappers may execute. Project tests will also execute.',
+      context?.signal,
+    );
+
+    const requested: RequestedPath[] = [];
+
+    for (const plan of plans) {
+      if (plan.kind === 'node') {
+        requested.push(plan);
+        continue;
+      }
+
+      if (!cargoAuthorization) {
+        throw new Error('Missing Cargo authorization.');
+      }
+
+      await cargoAuthorization.revalidate();
+      const cargo = await resolveCargoContext(plan.metadataDirectory, context?.signal);
+
+      if (cargo.status !== 'success') {
+        return metadataFailure(
+          this.id,
+          plan.display,
+          plan.fallbackMessage === undefined ? cargo : { status: 'failed', message: plan.fallbackMessage },
+        );
+      }
+
+      if (plan.packageRoot === undefined || path.relative(plan.packageRoot, cargo.context.package.root) !== '') {
+        const message = `Cargo selected the package at "${cargo.context.package.root}", which is not the one that was authorized.`;
+
+        return metadataFailure(this.id, plan.display, { status: 'failed', message });
+      }
+
+      requested.push({
+        kind: 'rust',
+        display: plan.display,
+        absolute: plan.absolute,
+        isDirectory: plan.isDirectory,
+        cargo: cargo.context,
+      });
     }
 
     const grouped = groupRequestedPaths(requested);
@@ -121,36 +162,46 @@ export class TestCodeTool implements Tool {
     }
 
     const groups = grouped.groups;
+    const authorizations = new Map<CodeGroup, SecurityAuthorization>();
 
     for (const group of groups.values()) {
-      const projectName = group.kind === 'rust' ? group.cargo.package.name : group.node.package.name;
-      const boundaryRoot = group.kind === 'rust' ? group.cargo.workspaceRoot : group.node.workspaceRoot;
+      // Rust execution was authorized before Cargo metadata ran.
+      if (group.kind === 'rust') {
+        continue;
+      }
 
-      await this.accessGuard.authorize(
+      const projectName = group.node.package.name;
+
+      const authorization = await this.accessGuard.authorize(
         {
           tool: this,
           action: `test code in ${projectName}`,
           actionLabel: `Test code in ${projectName}`,
-          resources: group.paths.map((requestedPath) => ({
-            path: requestedPath.absolute,
-            isDirectory: requestedPath.isDirectory,
-            boundary: {
-              kind: 'currentWindow' as const,
-              root: boundaryRoot,
-            },
-          })),
-          detail:
-            group.kind === 'rust'
-              ? 'Project tests execute code controlled by the project and may also run Rust build scripts, procedural macros and compiler wrappers.'
-              : `Project tests execute the package-declared "${group.script}" script through ${group.node.packageManager}.`,
+          operation: 'project',
+          resources: [
+            { path: group.node.package.root, isDirectory: true },
+            ...group.paths
+              .filter((requestedPath) => requestedPath.absolute !== group.node.package.root)
+              .map((requestedPath) => ({ path: requestedPath.absolute, isDirectory: requestedPath.isDirectory })),
+          ],
+          detail: `Project tests execute the package-declared "${group.script}" script through ${group.node.packageManager}.`,
         },
         context?.signal,
       );
+      authorizations.set(group, authorization);
     }
 
     const results: CodeTestResult[] = [];
 
     for (const group of groups.values()) {
+      const authorization = group.kind === 'rust' ? cargoAuthorization : authorizations.get(group);
+
+      if (!authorization) {
+        throw new Error('Missing project authorization.');
+      }
+
+      await authorization.revalidate();
+
       if (group.kind === 'rust') {
         const run = await runCargoTest(
           group.cargo.package.manifestPath,
@@ -255,113 +306,6 @@ export class TestCodeTool implements Tool {
         results,
       },
     });
-  }
-
-  private async resolveRequestedPath(
-    inputPath: string,
-    signal?: AbortSignal,
-  ): Promise<RequestedPath | ResolutionFailure> {
-    let resolved: Awaited<ReturnType<typeof resolvePath>>;
-
-    try {
-      resolved = await resolvePath(inputPath);
-    } catch (error) {
-      return {
-        status: 'failed',
-        message: error instanceof Error ? error.message : String(error),
-      };
-    }
-
-    if (resolved.uri.scheme !== 'file') {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" is not backed by a local filesystem path.`,
-      };
-    }
-
-    let stat: vscode.FileStat;
-
-    try {
-      stat = await vscode.workspace.fs.stat(resolved.uri);
-    } catch {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" does not exist or cannot be inspected.`,
-      };
-    }
-
-    const isDirectory = Boolean(stat.type & vscode.FileType.Directory);
-    const isFile = Boolean(stat.type & vscode.FileType.File);
-
-    if (!isDirectory && !isFile) {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" is neither a file nor a directory.`,
-      };
-    }
-
-    const absolute = path.normalize(resolved.uri.fsPath);
-    const display = resourcePath(resolved.uri);
-
-    if (isFile && path.extname(absolute).toLowerCase() === '.rs') {
-      const cargo = await resolveCargoContext(path.dirname(absolute), signal);
-
-      if (cargo.status !== 'success') {
-        return cargo;
-      }
-
-      return {
-        kind: 'rust',
-        display,
-        absolute,
-        isDirectory,
-        cargo: cargo.context,
-      };
-    }
-
-    if (isFile && !isNodeSourcePath(absolute)) {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" is not a supported Rust or Node source file.`,
-      };
-    }
-
-    const workspaceRoot = resolved.currentWindowRoot?.fsPath;
-
-    if (!workspaceRoot) {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" is outside the current workspace, so its Node project boundary cannot be established safely.`,
-      };
-    }
-
-    const node = await resolveNodeContext(absolute, workspaceRoot);
-
-    if (node.status === 'success') {
-      return {
-        kind: 'node',
-        display,
-        absolute,
-        isDirectory,
-        node: node.context,
-      };
-    }
-
-    if (isDirectory) {
-      const cargo = await resolveCargoContext(absolute, signal);
-
-      if (cargo.status === 'success') {
-        return {
-          kind: 'rust',
-          display,
-          absolute,
-          isDirectory,
-          cargo: cargo.context,
-        };
-      }
-    }
-
-    return node;
   }
 }
 

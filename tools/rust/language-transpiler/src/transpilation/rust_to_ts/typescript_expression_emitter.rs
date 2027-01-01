@@ -370,6 +370,18 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
 
                         return representation.tuple(variant, &arguments);
                     }
+
+                    if let Some((variant, _)) = self.expression_types.web_socket_message(&path.path)
+                    {
+                        let [argument] = call.args.iter().collect::<Vec<_>>()[..] else {
+                            return Err("a WebSocket message requires one payload".into());
+                        };
+
+                        return Ok(format!(
+                            "{{ {variant}: {} }}",
+                            self.expression(argument, indent)?
+                        ));
+                    }
                 }
 
                 let callee = self.expression(&call.func, indent)?;
@@ -1990,7 +2002,19 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
                             format!("{value}.{variant}"),
                         ),
 
-                        _ => return Err("unresolved tuple-struct match pattern".into()),
+                        _ => {
+                            let (variant, _) = self
+                                .expression_types
+                                .web_socket_message(&tuple.path)
+                                .ok_or("unresolved tuple-struct match pattern")?;
+
+                            (
+                                format!(
+                                    "typeof {value} === \"object\" && {value} !== null && {variant:?} in {value}"
+                                ),
+                                format!("{value}.{variant}"),
+                            )
+                        }
                     },
                 };
 
@@ -2146,15 +2170,18 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             receiver_kind,
             None | Some("TcpListener" | "TcpStream" | "WebSocketStream")
         );
+        let builds_configuration = receiver_kind == Some("WebSocketConfig");
 
         let name = match method {
             "accept" | "close" | "next" | "send" => Some(method),
             "local_addr" => Some("localAddr"),
+            "max_message_size" if builds_configuration => Some("maxMessageSize"),
+            "max_frame_size" if builds_configuration => Some("maxFrameSize"),
             _ => None,
         };
 
         match name {
-            Some(name) if runtime_receiver => {
+            Some(name) if runtime_receiver || builds_configuration => {
                 Ok(format!("{receiver}.{name}({})", arguments.join(", ")))
             }
 
@@ -2259,6 +2286,10 @@ impl<'a> TypeScriptExpressionEmitter<'a> {
             {
                 if self.expression_types.is_shallow_copyable(&ty) {
                     return Ok(format!("[...{output}]"));
+                }
+
+                if self.expression_types.is_flat_record(&ty) {
+                    return Ok(format!("{{ ...{output} }}"));
                 }
 
                 Err(format!(

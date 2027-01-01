@@ -2,7 +2,7 @@
   "name": "bezotcorp-ai-workspace",
   "private": true,
   "scripts": {
-    "build:typescript-libraries": "pnpm --filter './libraries/typescript/*' run build",
-    "check:typescript-libraries": "pnpm --filter './libraries/typescript/*' run check"
+    "build:typescript-libraries": "pnpm --filter \"./libraries/typescript/*\" --fail-if-no-match run build",
+    "check:typescript-libraries": "pnpm --filter \"./libraries/typescript/*\" --fail-if-no-match run check"
   }
 }

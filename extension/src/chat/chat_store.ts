@@ -1,4 +1,7 @@
+import type { ToolRound } from '../tools/tool_round';
+import type { ChatRole } from './chat_role';
 import {
+  addMessageToChatSession,
   type ChatSession,
   clearChatSession,
   cloneChatSession,
@@ -8,6 +11,7 @@ import {
 } from './chat_session';
 import { CHAT_STORE_VERSION } from './chat_storage_constants';
 
+// The persisted form of the conversations. Transitions belong to ChatSessions.
 export type ChatStore = {
   version: typeof CHAT_STORE_VERSION;
   activeSessionId: string;
@@ -61,208 +65,202 @@ export function normalizeChatStore(store: ChatStore): ChatStore {
   };
 }
 
-export function getActiveChatSession(store: ChatStore): ChatSession | undefined {
-  const session = store.sessions.find(
-    (candidate) => candidate.id === store.activeSessionId && isActiveSession(candidate),
-  );
+// Owns the conversations and their transitions. One selected conversation, neither archived nor trashed, exists at
+// all times, so reading never changes anything. Everything handed out is a copy.
+export class ChatSessions {
+  private sessions: ChatSession[];
+  private activeSessionId: string;
 
-  return session ?? ensureActiveChatSession(store);
-}
+  constructor(store: ChatStore = createChatStore()) {
+    const normalized = normalizeChatStore(store);
 
-export function createAndActivateChatSession(store: ChatStore, title?: string): ChatSession {
-  const activeSession = store.sessions.find(
-    (session) => session.id === store.activeSessionId && isActiveSession(session) && session.messages.length === 0,
-  );
-
-  if (activeSession) {
-    return activeSession;
+    this.sessions = normalized.sessions;
+    this.activeSessionId = normalized.activeSessionId;
   }
 
-  const emptySession = store.sessions.find((session) => isActiveSession(session) && session.messages.length === 0);
-
-  if (emptySession) {
-    store.activeSessionId = emptySession.id;
-    return emptySession;
+  snapshot(): ChatStore {
+    return cloneChatStore({
+      version: CHAT_STORE_VERSION,
+      activeSessionId: this.activeSessionId,
+      sessions: this.sessions,
+    });
   }
 
-  const session = createChatSession(title);
-
-  store.sessions.unshift(session);
-  store.activeSessionId = session.id;
-
-  return session;
-}
-
-export function activateMostRecentNonEmptyChatSession(store: ChatStore): ChatSession | undefined {
-  const activeSession = store.sessions.find(
-    (session) => session.id === store.activeSessionId && isActiveSession(session),
-  );
-
-  if (activeSession && activeSession.messages.length > 0) {
-    return activeSession;
+  active(): ChatSession {
+    return cloneChatSession(this.selected());
   }
 
-  const mostRecentSession = store.sessions
-    .filter((session) => isActiveSession(session) && session.messages.length > 0)
-    .slice()
-    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+  createAndActivate(title?: string): ChatSession {
+    const current = this.selected();
+    const empty =
+      current.messages.length === 0
+        ? current
+        : this.sessions.find((session) => isActiveSession(session) && session.messages.length === 0);
 
-  if (!mostRecentSession) {
-    return activeSession;
-  }
-
-  store.activeSessionId = mostRecentSession.id;
-
-  return mostRecentSession;
-}
-
-export function setActiveChatSession(store: ChatStore, sessionId: string): ChatSession | undefined {
-  const session = store.sessions.find((candidate) => candidate.id === sessionId && isActiveSession(candidate));
-
-  if (session) {
-    store.activeSessionId = session.id;
-  }
-
-  return session;
-}
-
-export function renameChatSessionById(store: ChatStore, sessionId: string, title: string): void {
-  const session = store.sessions.find((candidate) => candidate.id === sessionId && isActiveSession(candidate));
-
-  if (session) {
-    renameChatSession(session, title);
-  }
-}
-
-export function archiveChatSessionById(store: ChatStore, sessionId: string): void {
-  const session = store.sessions.find((candidate) => candidate.id === sessionId && isActiveSession(candidate));
-
-  if (!session) {
-    return;
-  }
-
-  session.archivedAt = new Date().toISOString();
-  session.updatedAt = session.archivedAt;
-
-  if (store.activeSessionId === sessionId) {
-    activateFirstAvailableSession(store);
-  }
-}
-
-export function restoreArchivedChatSessionById(store: ChatStore, sessionId: string): void {
-  const session = store.sessions.find(
-    (candidate) =>
-      candidate.id === sessionId && candidate.archivedAt !== undefined && candidate.trashedAt === undefined,
-  );
-
-  if (!session) {
-    return;
-  }
-
-  session.archivedAt = undefined;
-  session.updatedAt = new Date().toISOString();
-}
-
-export function trashChatSessionById(store: ChatStore, sessionId: string): void {
-  const session = store.sessions.find((candidate) => candidate.id === sessionId && candidate.trashedAt === undefined);
-
-  if (!session) {
-    return;
-  }
-
-  const now = new Date().toISOString();
-
-  session.trashedAt = now;
-  session.updatedAt = now;
-
-  if (store.activeSessionId === sessionId) {
-    activateFirstAvailableSession(store);
-  }
-}
-
-export function restoreTrashedChatSessionById(store: ChatStore, sessionId: string): void {
-  const session = store.sessions.find((candidate) => candidate.id === sessionId && candidate.trashedAt !== undefined);
-
-  if (!session) {
-    return;
-  }
-
-  session.trashedAt = undefined;
-  session.updatedAt = new Date().toISOString();
-}
-
-export function trashArchivedChatSessions(store: ChatStore): void {
-  const now = new Date().toISOString();
-
-  for (const session of store.sessions) {
-    if (session.archivedAt === undefined || session.trashedAt !== undefined) {
-      continue;
+    if (empty) {
+      this.activeSessionId = empty.id;
+      return cloneChatSession(empty);
     }
+
+    const session = createChatSession(title);
+
+    this.sessions.unshift(session);
+    this.activeSessionId = session.id;
+
+    return cloneChatSession(session);
+  }
+
+  activateMostRecentNonEmpty(): ChatSession {
+    if (this.selected().messages.length === 0) {
+      const mostRecent = this.sessions
+        .filter((session) => isActiveSession(session) && session.messages.length > 0)
+        .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
+
+      if (mostRecent) {
+        this.activeSessionId = mostRecent.id;
+      }
+    }
+
+    return this.active();
+  }
+
+  activate(sessionId: string): ChatSession | undefined {
+    const session = this.find(sessionId, isActiveSession);
+
+    if (!session) {
+      return undefined;
+    }
+
+    this.activeSessionId = session.id;
+
+    return cloneChatSession(session);
+  }
+
+  addMessage(sessionId: string, role: ChatRole, content: string, toolRounds?: ToolRound[]): boolean {
+    const session = this.find(sessionId);
+
+    if (!session) {
+      return false;
+    }
+
+    addMessageToChatSession(session, role, content, toolRounds);
+
+    return true;
+  }
+
+  rename(sessionId: string, title: string): void {
+    const session = this.find(sessionId, isActiveSession);
+
+    if (session) {
+      renameChatSession(session, title);
+    }
+  }
+
+  archive(sessionId: string): void {
+    const session = this.find(sessionId, isActiveSession);
+
+    if (!session) {
+      return;
+    }
+
+    session.archivedAt = new Date().toISOString();
+    session.updatedAt = session.archivedAt;
+    this.ensureSelection();
+  }
+
+  restoreArchived(sessionId: string): void {
+    const session = this.find(
+      sessionId,
+      (candidate) => candidate.archivedAt !== undefined && candidate.trashedAt === undefined,
+    );
+
+    if (session) {
+      session.archivedAt = undefined;
+      session.updatedAt = new Date().toISOString();
+    }
+  }
+
+  trash(sessionId: string): void {
+    const session = this.find(sessionId, (candidate) => candidate.trashedAt === undefined);
+
+    if (!session) {
+      return;
+    }
+
+    const now = new Date().toISOString();
 
     session.trashedAt = now;
     session.updatedAt = now;
-  }
-}
-
-export function deleteTrashedChatSessionById(store: ChatStore, sessionId: string): void {
-  const session = store.sessions.find((candidate) => candidate.id === sessionId && candidate.trashedAt !== undefined);
-
-  if (!session) {
-    return;
+    this.ensureSelection();
   }
 
-  store.sessions = store.sessions.filter((candidate) => candidate.id !== sessionId);
+  restoreTrashed(sessionId: string): void {
+    const session = this.find(sessionId, (candidate) => candidate.trashedAt !== undefined);
 
-  if (!store.sessions.some(isActiveSession)) {
-    activateFirstAvailableSession(store);
-  }
-}
-
-export function emptyTrashedChatSessions(store: ChatStore): void {
-  store.sessions = store.sessions.filter((session) => session.trashedAt === undefined);
-
-  if (!store.sessions.some(isActiveSession)) {
-    activateFirstAvailableSession(store);
-  }
-}
-
-export function clearActiveChatSession(store: ChatStore): void {
-  const session = ensureActiveChatSession(store);
-
-  clearChatSession(session);
-}
-
-function ensureActiveChatSession(store: ChatStore): ChatSession {
-  let session = store.sessions.find(
-    (candidate) => candidate.id === store.activeSessionId && isActiveSession(candidate),
-  );
-
-  if (!session) {
-    session = store.sessions.find(isActiveSession);
+    if (session) {
+      session.trashedAt = undefined;
+      session.updatedAt = new Date().toISOString();
+    }
   }
 
-  if (!session) {
-    session = createChatSession();
-    store.sessions.unshift(session);
+  trashArchived(): void {
+    const now = new Date().toISOString();
+
+    for (const session of this.sessions) {
+      if (session.archivedAt !== undefined && session.trashedAt === undefined) {
+        session.trashedAt = now;
+        session.updatedAt = now;
+      }
+    }
   }
 
-  store.activeSessionId = session.id;
+  deleteTrashed(sessionId: string): void {
+    const session = this.find(sessionId, (candidate) => candidate.trashedAt !== undefined);
 
-  return session;
-}
-
-function activateFirstAvailableSession(store: ChatStore): void {
-  const session = store.sessions.find(isActiveSession);
-
-  if (session) {
-    store.activeSessionId = session.id;
-    return;
+    if (session) {
+      this.sessions = this.sessions.filter((candidate) => candidate !== session);
+      this.ensureSelection();
+    }
   }
 
-  const created = createChatSession();
+  emptyTrash(): void {
+    this.sessions = this.sessions.filter((session) => session.trashedAt === undefined);
+    this.ensureSelection();
+  }
 
-  store.sessions.unshift(created);
-  store.activeSessionId = created.id;
+  clearActive(): void {
+    clearChatSession(this.selected());
+  }
+
+  private find(sessionId: string, accepts: (session: ChatSession) => boolean = () => true): ChatSession | undefined {
+    return this.sessions.find((session) => session.id === sessionId && accepts(session));
+  }
+
+  private selected(): ChatSession {
+    const session = this.find(this.activeSessionId, isActiveSession);
+
+    if (!session) {
+      throw new Error('No conversation is selected.');
+    }
+
+    return session;
+  }
+
+  // Restores the invariant after a transition that may have removed the selected conversation.
+  private ensureSelection(): void {
+    if (this.find(this.activeSessionId, isActiveSession)) {
+      return;
+    }
+
+    let session = this.sessions.find(isActiveSession);
+
+    if (!session) {
+      session = createChatSession();
+      this.sessions.unshift(session);
+    }
+
+    this.activeSessionId = session.id;
+  }
 }
 
 function isActiveSession(session: ChatSession): boolean {

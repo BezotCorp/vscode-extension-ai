@@ -131,7 +131,7 @@ Avant d'appliquer une modification, elle vérifie que le fichier correspond touj
 
 Une nouvelle vérification ne contrôle que la fraîcheur du contenu. Elle ne réutilise ni n'invente une permission : si le contenu doit être acquis de nouveau, l'état actuel des permissions est consulté avant la lecture.
 
-Les modifications de fichiers existants utilisent une chaîne d'écriture persistante avec copie de sécurité, transitions d'état persistées, vérification d'intégrité, restauration et récupération des opérations interrompues. Les lectures internes de sauvegarde, de SHA, d'intégrité et de restauration sont des étapes d'implémentation de la transaction d'écriture déjà autorisée ; elles ne sont pas des lectures de contenu destinées au modèle et n'injectent pas le contenu dans le contexte de l'IA.
+Les modifications de fichiers existants utilisent une chaîne d'écriture persistante avec copie de sécurité, transitions d'état persistées, vérification d'intégrité et récupération des opérations interrompues. Lorsque le contenu original est toujours intact, il n'est pas réécrit. Si l'origine d'un contenu différent ne peut pas être établie, le fichier courant et sa copie de sécurité sont conservés. Les lectures internes de sauvegarde, de SHA, d'intégrité et de restauration sont des étapes d'implémentation de la transaction d'écriture déjà autorisée ; elles ne sont pas des lectures de contenu destinées au modèle et n'injectent pas le contenu dans le contexte de l'IA.
 
 ## Outils Git
 
@@ -176,6 +176,8 @@ Les outils MCP participent indépendamment au système de permissions des outils
 ## Modèle de permissions
 
 Les permissions des outils et celles des ressources du système de fichiers sont distinctes.
+
+Les outils dépendent de `SecurityService` ; son implémentation locale `ToolAccessGuard` résout et classe indépendamment les chemins sélectionnés d'après la fenêtre VS Code courante. Une demande contient une opération et des cibles, jamais une frontière ni un niveau d'accès requis imposé par l'appelant. Cargo metadata est autorisé avant son exécution ; la validation et les tests peuvent utiliser leurs dépendances techniques sans autoriser chacune séparément. Le formatage natif autorise également le périmètre du paquet sélectionné. Ce service n'isole pas les scripts contrôlés par les projets.
 
 ### Politiques des outils
 

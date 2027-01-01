@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { t } from '../../../i18n';
-import { contentEffect, PermissionError } from '../../../permissions';
+import { PermissionError } from '../../../permissions';
 import {
   findDirtyDocuments,
   type ResolvedPath,
@@ -8,7 +8,7 @@ import {
   resourcePath,
   type TruncatedText,
 } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import type { SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { ACCESS_PARAMETER } from '../../access_parameter';
 import { readAccessArg, readStringArg } from '../../tool_input';
 import { toolErrorFromException, toolFailure, toolSuccess } from '../../tool_result';
@@ -30,7 +30,8 @@ import type { WriteFileState } from './write_file_state';
 // whole new content; both become the same thing, the exact bytes the file must contain afterwards. From there one
 // chain applies: the context the AI worked from is checked against the file, the permission system gets the diff,
 // everything is checked again after the dialog, then the persistent pipeline makes a safety copy, writes, checks the
-// integrity of what was written and restores the original if it is wrong. None of that is visible to the AI.
+// integrity of what was written and preserves the safety copy when the current content cannot be attributed
+// to the operation. Internal reads do not enter the AI context.
 export class UpdateFileTool implements Tool {
   readonly id = 'update_file';
   readonly name = 'Update File';
@@ -64,7 +65,7 @@ export class UpdateFileTool implements Tool {
   };
 
   constructor(
-    private readonly accessGuard: ToolAccessGuard,
+    private readonly accessGuard: SecurityService,
     private readonly reader: ReadFileTool,
     private readonly versions: FileVersionTracker,
     private readonly pipeline: WriteFilePipeline,
@@ -102,9 +103,8 @@ export class UpdateFileTool implements Tool {
         return first;
       }
 
-      await this.accessGuard.assertPath(this, 'write', resolved, false, {
+      const authorization = await this.accessGuard.assertPath(this, 'write', fsPath, false, {
         detail: first.projection.detail,
-        effects: [contentEffect(fsPath)],
         access: readAccessArg(input),
         signal: context?.signal,
       });
@@ -124,6 +124,8 @@ export class UpdateFileTool implements Tool {
       if (second.read.sha !== first.read.sha || second.projection.sha !== first.projection.sha) {
         return this.conflict(fsPath, second.read, request, true, context?.maxResultChars);
       }
+
+      await authorization.revalidate();
 
       const record = await this.pipeline.run(resolved.uri, second.projection.bytes, second.read.sha);
       const data = record.data as WriteFileData;
@@ -163,8 +165,8 @@ export class UpdateFileTool implements Tool {
             reason: data.reason === 'write_error' ? 'write_failed' : 'integrity_check_failed',
             message:
               data.reason === 'write_error'
-                ? `The write failed (${data.error ?? 'unknown error'}) and the original was restored from the safety copy and checked. The file is as it was before.`
-                : 'After writing, the file did not contain exactly the intended content, so the original was restored. The file is as it was before.',
+                ? `The write failed (${data.error ?? 'unknown error'}) and the original content was verified to be intact. The file is as it was before.`
+                : 'After writing, the file did not contain exactly the intended content. The original content was verified to be intact. The file is as it was before.',
             executed: true,
             retryable: true,
           });
@@ -177,9 +179,11 @@ export class UpdateFileTool implements Tool {
           );
 
           return toolFailure('error', this.id, fsPath, {
-            reason: 'restore_failed',
+            reason: data.reason === 'changed_independently' ? 'changed_after_write' : 'restore_failed',
             message:
-              'After writing, the file did not contain the intended content and the original could not be restored. The user has been told where the safety copy is. Do not write to this file again.',
+              data.reason === 'changed_independently'
+                ? 'The file no longer matches the original and the source of the change cannot be established, so it was not overwritten. The user has been told where the safety copy of the earlier version is. Do not write to this file again without the user.'
+                : 'After writing, the file did not contain the intended content and the original could not be restored. The user has been told where the safety copy is. Do not write to this file again.',
             executed: true,
             retryable: false,
           });

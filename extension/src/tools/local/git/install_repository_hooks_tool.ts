@@ -1,8 +1,8 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import { getWorkspaceRoots } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import { getWorkspaceRoots, resolvePath } from '../../../workspace';
+import type { SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { baseEnvironment } from '../../base_environment';
 import { toolFailure, toolSuccess } from '../../tool_result';
 import { runProcess } from '../process/run_process_common';
@@ -22,7 +22,7 @@ export class InstallRepositoryHooksTool implements Tool {
     properties: {},
   };
 
-  constructor(private readonly accessGuard: ToolAccessGuard) {}
+  constructor(private readonly accessGuard: SecurityService) {}
 
   async execute(_input: unknown, context?: ToolExecutionContext): Promise<ToolExecutionResult> {
     const roots = getWorkspaceRoots().filter((root) => root.scheme === 'file');
@@ -45,7 +45,23 @@ export class InstallRepositoryHooksTool implements Tool {
       });
     }
 
-    const repository = roots[0].fsPath;
+    const folder = (await resolvePath(roots[0].fsPath)).uri.fsPath;
+
+    this.accessGuard.assertAvailable(this, 'inspect repository hooks', context?.signal, [
+      { path: folder, isDirectory: true },
+    ]);
+
+    const repository = await repositoryRoot(folder, context?.signal);
+
+    if (repository === undefined) {
+      return toolFailure('error', this.id, folder, {
+        reason: 'repository_detection_failed',
+        message: 'Git could not establish the repository root. Nothing was installed.',
+        executed: false,
+        retryable: false,
+      });
+    }
+
     const installer = path.join(repository, '.githooks', 'install');
 
     if (!(await isFile(vscode.Uri.file(installer)))) {
@@ -64,20 +80,17 @@ export class InstallRepositoryHooksTool implements Tool {
       });
     }
 
-    await this.accessGuard.authorize(
+    const executable = (await resolvePath(installer)).uri.fsPath;
+
+    const authorization = await this.accessGuard.authorize(
       {
         tool: this,
         action: `install the repository hooks in ${repository}`,
         actionLabel: `Install repository hooks in ${repository}`,
+        operation: 'repository',
         resources: [
-          {
-            path: repository,
-            isDirectory: true,
-            boundary: {
-              kind: 'currentWindow' as const,
-              root: repository,
-            },
-          },
+          { path: repository, isDirectory: true },
+          { path: executable, isDirectory: false },
         ],
         detail:
           'The repository-provided hook installer will run. Installing hooks allows repository-controlled code to run automatically during later Git operations.',
@@ -85,9 +98,31 @@ export class InstallRepositoryHooksTool implements Tool {
       context?.signal,
     );
 
+    const launcher = await installerCommand(executable, context?.signal);
+
+    if (!launcher) {
+      return toolFailure('error', this.id, repository, {
+        reason: 'installer_failed_to_start',
+        message:
+          'On Windows the hook installer must be a sh or bash script and the shell shipped with Git must be present. Nothing was executed.',
+        executed: false,
+        retryable: false,
+      });
+    }
+
+    if ((await repositoryRoot(folder, context?.signal)) !== repository) {
+      return toolFailure('error', this.id, repository, {
+        reason: 'resource_changed',
+        message: 'The repository changed before hook installation. Nothing was installed.',
+        executed: false,
+        retryable: true,
+      });
+    }
+
+    await authorization.revalidate();
+
     const run = await runProcess({
-      executable: installer,
-      args: [],
+      ...launcher,
       cwd: repository,
       env: baseEnvironment(),
       timeoutMs: INSTALL_TIMEOUT_MS,
@@ -141,6 +176,62 @@ export class InstallRepositoryHooksTool implements Tool {
       details: { active: true },
     });
   }
+}
+
+// The top of the repository that contains the window folder, or no established repository.
+async function repositoryRoot(folder: string, signal?: AbortSignal): Promise<string | undefined> {
+  const run = await runProcess({
+    executable: 'git',
+    args: ['-c', 'core.fsmonitor=false', 'rev-parse', '--show-toplevel'],
+    cwd: folder,
+    env: baseEnvironment(),
+    timeoutMs: 5_000,
+    signal,
+  });
+
+  const top = run.stdout.replace(/\r?\n$/, '');
+
+  return run.started && run.exitCode === 0 && !run.truncated && path.isAbsolute(top)
+    ? (await resolvePath(top)).uri.fsPath
+    : undefined;
+}
+
+// Windows cannot start a script by its shebang. Only the shell shipped with Git is used, on the one authorized file.
+async function installerCommand(
+  installer: string,
+  signal?: AbortSignal,
+): Promise<{ executable: string; args: string[] } | undefined> {
+  if (process.platform !== 'win32') {
+    return { executable: installer, args: [] };
+  }
+
+  const head = new TextDecoder().decode(
+    (await vscode.workspace.fs.readFile(vscode.Uri.file(installer))).subarray(0, 128),
+  );
+
+  if (!/^#!\s*\S*\b(?:env\s+)?(?:ba)?sh\b/.test(head)) {
+    return undefined;
+  }
+
+  const run = await runProcess({
+    executable: 'git',
+    args: ['--exec-path'],
+    cwd: path.dirname(installer),
+    env: baseEnvironment(),
+    timeoutMs: 5_000,
+    signal,
+  });
+
+  if (!run.started || run.exitCode !== 0) {
+    return undefined;
+  }
+
+  // <git>/mingw64/libexec/git-core -> <git>/bin/sh.exe
+  const shell = path.resolve(run.stdout.trim(), '..', '..', '..', 'bin', 'sh.exe');
+
+  return (await isFile(vscode.Uri.file(shell)))
+    ? { executable: shell, args: [installer.replaceAll('\\', '/')] }
+    : undefined;
 }
 
 async function hooksAreActive(repository: string, signal?: AbortSignal): Promise<boolean> {

@@ -1,1 +1,1 @@
-export type SecurityHubResponse = { type: 'pong' };
+export type SecurityHubResponse = { type: "pong" };

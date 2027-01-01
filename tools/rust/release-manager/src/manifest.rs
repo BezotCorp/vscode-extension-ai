@@ -1,6 +1,3 @@
-use std::fs;
-use std::path::Path;
-
 use semver::Version;
 
 use crate::release_unit_kind::ReleaseUnitKind;
@@ -17,26 +14,22 @@ pub(crate) fn version(kind: ReleaseUnitKind, content: &str) -> Result<Option<Ver
     Ok(identity(kind, content)?.map(|(_, version)| version))
 }
 
-pub(crate) fn update_version(
-    path: &Path,
+pub(crate) fn updated_version(
+    content: &str,
     kind: ReleaseUnitKind,
     current: &Version,
     next: &Version,
-) -> Result<()> {
-    let content = fs::read_to_string(path)?;
-
+) -> Result<String> {
     let updated = match kind {
-        ReleaseUnitKind::Cargo => update_cargo_version(&content, current, next)?,
-        ReleaseUnitKind::Npm => update_npm_version(&content, current, next)?,
+        ReleaseUnitKind::Cargo => update_cargo_version(content, current, next)?,
+        ReleaseUnitKind::Npm => update_npm_version(content, current, next)?,
     };
 
     if content == updated {
-        return Err(invalid(format!("Version was not updated in {}", path.display(),)).into());
+        return Err(invalid("Version was not updated").into());
     }
 
-    fs::write(path, updated)?;
-
-    Ok(())
+    Ok(updated)
 }
 
 fn cargo_identity(content: &str) -> Result<Option<(String, Version)>> {
@@ -80,45 +73,50 @@ fn npm_identity(content: &str) -> Result<Option<(String, Version)>> {
 }
 
 fn update_cargo_version(content: &str, current: &Version, next: &Version) -> Result<String> {
-    let mut result = String::with_capacity(content.len());
-    let mut in_package = false;
-    let mut updated = false;
+    let mut expected: toml::Value = toml::from_str(content)?;
+    let package = expected
+        .get_mut("package")
+        .and_then(toml::Value::as_table_mut)
+        .ok_or_else(|| invalid("Missing Cargo package"))?;
+
+    if package.get("version").and_then(toml::Value::as_str) != Some(current.to_string().as_str()) {
+        return Err(invalid("Cargo package version mismatch").into());
+    }
+
+    package.insert("version".to_owned(), toml::Value::String(next.to_string()));
+
+    let mut offset = 0;
+    let mut result = None;
 
     for line in content.split_inclusive('\n') {
-        let trimmed = line.trim();
-
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            in_package = trimmed == "[package]";
-        }
-
-        if in_package
-            && !updated
-            && trimmed.starts_with("version")
-            && trimmed
-                .split_once('=')
-                .is_some_and(|(_, value)| value.trim().trim_matches('"') == current.to_string())
+        if let Some((key, rhs)) = line.split_once('=')
+            && matches!(
+                key.trim(),
+                "version" | "package.version" | "\"version\"" | "'version'"
+            )
         {
-            let indentation = &line[..line.len() - line.trim_start().len()];
+            let value = rhs.trim_start();
+            if let Some(quote) = value.chars().next()
+                && matches!(quote, '\'' | '"')
+                && let Some(end) = value[1..].find(quote)
+                && value[1..1 + end] == current.to_string()
+            {
+                let start = offset + key.len() + 1 + (rhs.len() - value.len()) + 1;
+                let mut candidate = content.to_owned();
+                candidate.replace_range(start..start + end, &next.to_string());
 
-            let newline = if line.ends_with('\n') { "\n" } else { "" };
-
-            result.push_str(indentation);
-            result.push_str("version = \"");
-            result.push_str(&next.to_string());
-            result.push('"');
-            result.push_str(newline);
-
-            updated = true;
-        } else {
-            result.push_str(line);
+                if toml::from_str::<toml::Value>(&candidate).is_ok_and(|value| value == expected)
+                    && result.replace(candidate).is_some()
+                {
+                    return Err(invalid("Ambiguous Cargo package version spelling").into());
+                }
+            }
         }
+
+        offset += line.len();
     }
 
-    if !updated {
-        return Err(invalid(format!("Cannot find Cargo package version {current}",)).into());
-    }
-
-    Ok(result)
+    result.ok_or_else(|| invalid("Cannot safely locate Cargo package version").into())
 }
 
 fn update_npm_version(content: &str, current: &Version, next: &Version) -> Result<String> {
@@ -136,29 +134,69 @@ fn update_npm_version(content: &str, current: &Version, next: &Version) -> Resul
         .into());
     }
 
-    let current_literal = format!("\"{current}\"");
-    let next_literal = format!("\"{next}\"");
+    let mut depth = 0usize;
+    let mut strings = Vec::new();
+    let mut offset = 0usize;
+    let bytes = content.as_bytes();
 
-    let version_key = content
-        .find("\"version\"")
-        .ok_or_else(|| invalid("Cannot locate package.json version key"))?;
+    while offset < bytes.len() {
+        match bytes[offset] {
+            b'{' | b'[' => {
+                depth += 1;
+                offset += 1;
+            }
+            b'}' | b']' => {
+                depth -= 1;
+                offset += 1;
+            }
+            b'"' => {
+                let start = offset;
+                offset += 1;
 
-    let remainder = &content[version_key..];
+                while offset < bytes.len() {
+                    match bytes[offset] {
+                        b'\\' => offset += 2,
+                        b'"' => {
+                            offset += 1;
+                            break;
+                        }
+                        _ => offset += 1,
+                    }
+                }
 
-    let value_offset = remainder.find(&current_literal).ok_or_else(|| {
-        invalid(format!(
-            "Cannot locate package.json version value {current}",
-        ))
-    })?;
+                if depth == 1 {
+                    strings.push((start, offset));
+                }
+            }
+            _ => offset += 1,
+        }
+    }
 
-    let start = version_key + value_offset;
-    let end = start + current_literal.len();
+    let mut value_span = None;
 
-    let mut result = String::with_capacity(content.len());
+    for pair in strings.windows(2) {
+        let (key_start, key_end) = pair[0];
+        let (value_start, value_end) = pair[1];
 
-    result.push_str(&content[..start]);
-    result.push_str(&next_literal);
-    result.push_str(&content[end..]);
+        if serde_json::from_str::<String>(&content[key_start..key_end])? == "version"
+            && content[key_end..value_start].trim() == ":"
+            && value_span.replace((value_start, value_end)).is_some()
+        {
+            return Err(invalid("Duplicate package.json version key").into());
+        }
+    }
+
+    let (start, end) =
+        value_span.ok_or_else(|| invalid("Cannot locate top-level package version"))?;
+    let mut result = content.to_owned();
+    result.replace_range(start..end, &serde_json::to_string(&next.to_string())?);
+
+    let mut expected = document;
+    expected["version"] = serde_json::Value::String(next.to_string());
+
+    if serde_json::from_str::<serde_json::Value>(&result)? != expected {
+        return Err(invalid("Unexpected package.json change").into());
+    }
 
     Ok(result)
 }

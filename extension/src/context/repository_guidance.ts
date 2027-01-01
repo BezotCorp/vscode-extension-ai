@@ -19,14 +19,14 @@ type DeclaredHook = {
   trigger: RepositoryAutomationTrigger;
 };
 
-export async function collectRepositoryContext(): Promise<RepositoryContext | undefined> {
-  const folder = vscode.workspace.workspaceFolders?.find((candidate) => candidate.uri.scheme === 'file');
-
-  if (!folder) {
+export async function collectRepositoryContext(
+  root: string | undefined = vscode.workspace.workspaceFolders?.find((candidate) => candidate.uri.scheme === 'file')
+    ?.uri.fsPath,
+): Promise<RepositoryContext | undefined> {
+  if (root === undefined) {
     return undefined;
   }
 
-  const root = folder.uri.fsPath;
   const hooksDirectory = vscode.Uri.file(path.join(root, '.githooks'));
   const installer = vscode.Uri.joinPath(hooksDirectory, 'install');
   const preCommit = vscode.Uri.joinPath(hooksDirectory, 'pre-commit');

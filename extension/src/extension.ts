@@ -104,7 +104,7 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push({
     dispose: () => {
-      mcpManager.dispose();
+      mcpManager.deactivate();
       bridgeServer.dispose();
       fileServices.dispose();
     },

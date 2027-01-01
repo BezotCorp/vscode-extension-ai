@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { PermissionError } from '../../../permissions';
 import { resolvePath, resourcePath, WORKSPACE_EXCLUDE_GLOB } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import type { SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { readStringArg } from '../../tool_input';
 import { toolFailure, toolSuccess } from '../../tool_result';
 import type { FileRead } from './file_read';
@@ -34,7 +34,7 @@ export class SearchTextTool implements Tool {
   };
 
   constructor(
-    private readonly accessGuard: ToolAccessGuard,
+    private readonly accessGuard: SecurityService,
     private readonly reader: ReadFileTool,
   ) {}
 
@@ -50,7 +50,7 @@ export class SearchTextTool implements Tool {
       });
     }
 
-    await this.accessGuard.assertPath(this, 'search', await resolvePath('.'), true, {
+    await this.accessGuard.assertPath(this, 'search', resourcePath((await resolvePath('.')).uri), true, {
       signal: context?.signal,
     });
 
@@ -84,7 +84,7 @@ export class SearchTextTool implements Tool {
         }
 
         // The content is acquired through read_file so every actual file-content read uses the same low-level path.
-        // ToolAccessGuard remains the authority for permissions, boundaries and protected-resource decisions.
+        // SecurityService remains the authority for permissions, boundaries and protected-resource decisions.
         // This tool only searches the text it gets back.
         read = await this.reader.read(this, await resolvePath(resourcePath(file)), READ_MODE_SEARCH, context?.signal);
       } catch (error) {

@@ -13,7 +13,7 @@ git fetch origin --tags
 
 TAG_SHA=$(git rev-parse --verify "refs/tags/$TAG^{commit}" 2>/dev/null || true)
 
-if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" != "$SOURCE_SHA" ]; then
+if [ "$TAG_SHA" != "$SOURCE_SHA" ]; then
   echo "::error::Release tag points to an unexpected commit."
   exit 1
 fi
@@ -66,25 +66,6 @@ if ! jq -e --argjson actual "$ACTUAL_TARGETS" \
   exit 1
 fi
 
-if [ -z "$TAG_SHA" ]; then
-  for FILE in "${PACKAGES[@]}"; do
-    target="${FILE##*@}"
-    target="${target%.vsix}"
-
-    PACKAGE=$(realpath "$FILE")
-
-    pnpm --dir extension exec vsce publish \
-      --oidc --skip-duplicate --packagePath "$PACKAGE"
-
-    pnpm --dir extension exec ovsx publish "$PACKAGE" \
-      --target "$target" --trusted-publishing --skip-duplicate
-  done
-
-  # The tag is created only after both registries succeeded.
-  git tag "$TAG" "$SOURCE_SHA"
-  git push origin "refs/tags/$TAG"
-fi
-
 NOTES_FILE=$(mktemp)
 ERROR_FILE=$(mktemp)
 trap 'rm -f "$NOTES_FILE" "$ERROR_FILE"' EXIT
@@ -99,9 +80,10 @@ awk '
 
 [ -s "$NOTES_FILE" ]
 
-if RELEASE=$(gh api "repos/$REPO/releases/tags/$TAG" 2>"$ERROR_FILE"); then
-  RELEASE_ID=$(jq -er .id <<< "$RELEASE")
-elif grep -Eq 'HTTP 404|Not Found' "$ERROR_FILE"; then
+if RELEASE=$(gh release view "$TAG" --repo "$REPO" \
+    --json databaseId,isDraft 2>"$ERROR_FILE"); then
+  :
+elif grep -Eiq 'release not found|HTTP 404' "$ERROR_FILE"; then
   gh release create "$TAG" \
     --repo "$REPO" \
     --verify-tag \
@@ -109,45 +91,74 @@ elif grep -Eq 'HTTP 404|Not Found' "$ERROR_FILE"; then
     --title "$TAG" \
     --notes-file "$NOTES_FILE"
 
-  RELEASE_ID=$(gh release view "$TAG" --repo "$REPO" \
-    --json databaseId --jq .databaseId)
+  RELEASE=$(gh release view "$TAG" --repo "$REPO" \
+    --json databaseId,isDraft)
 else
   cat "$ERROR_FILE" >&2
   exit 1
 fi
 
-# Recover missing assets without overwriting existing ones.
+RELEASE_ID=$(jq -er .databaseId <<< "$RELEASE")
+IS_DRAFT=$(jq -r .isDraft <<< "$RELEASE")
+
+release_assets() {
+  gh api --paginate \
+    "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
+    --jq '.[] | @json'
+}
+
+# No external registry receives a package before GitHub delivery.
+# An incomplete draft can therefore be rebuilt from verified packages.
+if [ "$IS_DRAFT" = true ]; then
+  ASSETS=$(release_assets)
+
+  while IFS= read -r asset; do
+    [ -n "$asset" ] || continue
+
+    NAME=$(jq -er .name <<< "$asset")
+    ID=$(jq -er .id <<< "$asset")
+
+    if [ -f "extension/$NAME" ] &&
+      [ "$(jq -r .state <<< "$asset")" = uploaded ] &&
+      [ "$(jq -r .digest <<< "$asset")" = \
+        "sha256:$(sha256sum "extension/$NAME" | cut -d' ' -f1)" ]; then
+      continue
+    fi
+
+    gh api --method DELETE \
+      "repos/$REPO/releases/assets/$ID"
+  done <<< "$ASSETS"
+
+  for FILE in "${PACKAGES[@]}"; do
+    NAME=$(basename "$FILE")
+    ASSETS=$(release_assets)
+
+    if ! jq -se --arg name "$NAME" \
+      'any(.[]; .name == $name)' <<< "$ASSETS" >/dev/null; then
+      gh release upload "$TAG" "$FILE" --repo "$REPO"
+    fi
+  done
+fi
+
+EXPECTED_NAMES=$(printf '%s\n' "${PACKAGES[@]##*/}" |
+  jq -Rsc 'split("\n") | map(select(length > 0)) | sort')
+
+ASSETS=$(release_assets)
+
+jq -se --argjson names "$EXPECTED_NAMES" '
+  (map(.name) | sort) == $names
+  and all(.[]; .state == "uploaded")
+' <<< "$ASSETS" >/dev/null
+
 for FILE in "${PACKAGES[@]}"; do
   NAME=$(basename "$FILE")
-  ASSETS=$(gh api --paginate \
-    "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
-    --jq '.[] | @json')
+  EXPECTED_DIGEST="sha256:$(sha256sum "$FILE" | cut -d' ' -f1)"
 
-  EXISTING=$(jq -s --arg name "$NAME" \
-    '[.[] | select(.name == $name)]' <<< "$ASSETS")
-
-  if [ "$(jq length <<< "$EXISTING")" = 0 ]; then
-    gh release upload "$TAG" "$FILE" --repo "$REPO"
-  else
-    jq -e 'length == 1 and .[0].state == "uploaded"' \
-      <<< "$EXISTING" >/dev/null
-
-    EXPECTED_DIGEST="sha256:$(sha256sum "$FILE" | cut -d' ' -f1)"
-    ACTUAL_DIGEST=$(jq -r '.[0].digest // empty' <<< "$EXISTING")
-
-    if [ "$ACTUAL_DIGEST" != "$EXPECTED_DIGEST" ]; then
-      echo "::error::Existing asset differs from verified package: $NAME"
-      exit 1
-    fi
-  fi
+  jq -se --arg name "$NAME" --arg digest "$EXPECTED_DIGEST" '
+    any(.[]; .name == $name and .digest == $digest)
+  ' <<< "$ASSETS" >/dev/null
 done
 
-ASSETS=$(gh api --paginate \
-  "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
-  --jq '.[] | @json')
-
-jq -se --argjson count "$EXPECTED_COUNT" \
-  'length == $count and all(.[]; .state == "uploaded")' \
-  <<< "$ASSETS" >/dev/null
-
-gh release edit "$TAG" --repo "$REPO" --draft=false
+if [ "$IS_DRAFT" = true ]; then
+  gh release edit "$TAG" --repo "$REPO" --draft=false
+fi

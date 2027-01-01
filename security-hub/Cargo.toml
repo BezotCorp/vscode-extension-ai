@@ -6,5 +6,5 @@ edition = "2024"
 [dependencies]
 security-hub-data-schema = { path = "../libraries/data-schema/security-hub" }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 websocket = { path = "../libraries/websocket" }

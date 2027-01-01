@@ -1,1 +1,1 @@
-export type SecurityHubRequest = { type: 'ping' };
+export type SecurityHubRequest = { type: "ping" };

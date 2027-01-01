@@ -1,15 +1,14 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import { sha256Hex } from '../workspace';
+import { isProtectedLocalDocument } from '../permissions/protected_resources';
+import { resolvePath, sha256Hex } from '../workspace';
 import type { RepositoryContext } from './repository_context';
 import { collectRepositoryContext } from './repository_guidance';
 import type { RepositoryGuidanceCache } from './repository_guidance_cache';
-import type { RepositoryInstruction } from './repository_instruction';
+import { AGENTS_FILE_NAME } from './repository_instruction';
 import type { RepositoryInstructionAnalyzer } from './repository_instruction_analyzer';
 import type { RepositoryInstructionContext } from './repository_instruction_context';
-
-const AGENTS_FILE_NAME = 'AGENTS.md';
 
 export class RepositoryGuidanceService {
   constructor(
@@ -36,18 +35,23 @@ export class RepositoryGuidanceService {
     repositoryRoot: string,
     signal?: AbortSignal,
   ): Promise<RepositoryInstructionContext | undefined> {
-    const uri = vscode.Uri.file(path.join(repositoryRoot, AGENTS_FILE_NAME));
-
     let bytes: Uint8Array;
 
     try {
-      bytes = await vscode.workspace.fs.readFile(uri);
-    } catch (error) {
-      if (isFileNotFound(error)) {
+      // Read without anyone asking: only an unprotected file that really lies inside the window qualifies, so a
+      // link cannot bring anything else into the prompt.
+      const requested = path.join(repositoryRoot, AGENTS_FILE_NAME);
+      const resolved = await resolvePath(requested);
+
+      if (!resolved.insideCurrentWindow || isProtectedLocalDocument(requested) !== undefined) {
         return undefined;
       }
 
-      console.error(`BezotCorp AI: failed to read ${AGENTS_FILE_NAME}: ${String(error)}`);
+      bytes = await vscode.workspace.fs.readFile(resolved.uri);
+    } catch (error) {
+      if (!isFileNotFound(error)) {
+        console.error(`BezotCorp AI: failed to read ${AGENTS_FILE_NAME}: ${String(error)}`);
+      }
 
       return undefined;
     }
@@ -65,39 +69,12 @@ export class RepositoryGuidanceService {
       const cached = await this.cache.get(repositoryKey, sha, this.analyzer.version, this.analyzer.identity);
 
       if (cached) {
-        return {
-          source: AGENTS_FILE_NAME,
-          state: 'analyzed',
-          sha,
-          instructions: cached.instructions,
-        };
+        return { state: 'analyzed', sha, instructions: cached.instructions };
       }
 
-      const analysis = await this.analyzer.analyze(
-        {
-          repositoryRoot,
-          source: AGENTS_FILE_NAME,
-          content,
-        },
-        signal,
-      );
-
-      const instructions = analysis.instructions
-        .filter(
-          (instruction) =>
-            instruction.source === AGENTS_FILE_NAME &&
-            typeof instruction.instruction === 'string' &&
-            instruction.instruction.trim().length > 0,
-        )
-        .map(
-          (instruction): RepositoryInstruction => ({
-            source: AGENTS_FILE_NAME,
-            instruction: instruction.instruction.trim(),
-          }),
-        );
+      const { instructions } = await this.analyzer.analyze({ repositoryRoot, content }, signal);
 
       await this.cache.put(repositoryKey, {
-        source: AGENTS_FILE_NAME,
         sha,
         analyzerVersion: this.analyzer.version,
         analyzerIdentity: this.analyzer.identity,
@@ -105,12 +82,7 @@ export class RepositoryGuidanceService {
         instructions,
       });
 
-      return {
-        source: AGENTS_FILE_NAME,
-        state: 'analyzed',
-        sha,
-        instructions,
-      };
+      return { state: 'analyzed', sha, instructions };
     } catch (error) {
       if (signal?.aborted) {
         throw error;
@@ -125,7 +97,6 @@ export class RepositoryGuidanceService {
 
 function rawInstructions(sha: string, content: string, analysisUnavailable: boolean): RepositoryInstructionContext {
   return {
-    source: AGENTS_FILE_NAME,
     state: 'raw',
     sha,
     content,

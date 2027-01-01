@@ -131,7 +131,7 @@ Before applying an update, the extension verifies that the file still matches th
 
 A recheck is only a freshness check. It does not reuse or invent permission: if file content must be acquired again, the current permission state is consulted again before that content is read.
 
-Existing-file updates use a persistent write pipeline with safety copy, persisted state transitions, integrity verification, restoration and interrupted-operation recovery. The pipeline's internal backup, SHA, integrity and restoration reads are implementation steps of the already-authorized write transaction; they are not model-facing content reads and do not inject file content into the AI context.
+Existing-file updates use a persistent write pipeline with safety copy, persisted state transitions, integrity verification and interrupted-operation recovery. When the original content is already intact, it is not rewritten. If the origin of different content cannot be established, the current file and its safety copy are preserved. The pipeline's internal backup, SHA, integrity and restoration reads are implementation steps of the already-authorized write transaction; they are not model-facing content reads and do not inject file content into the AI context.
 
 ## Git Tools
 
@@ -176,6 +176,8 @@ MCP tools participate independently in the tool permission system.
 ## Permission Model
 
 Tool permissions and filesystem resource permissions are separate.
+
+Tools depend on `SecurityService`; the local `ToolAccessGuard` implementation independently resolves and classifies selected paths against the current VS Code window. Requests contain an operation and targets, never a caller-assigned boundary or required access level. Rust metadata requires authorization before execution; project check and test may use broader technical dependencies without authorizing every dependency separately. Native formatting also authorizes the selected package scope. Repository-controlled scripts are not sandboxed by this service.
 
 ### Tool Policies
 

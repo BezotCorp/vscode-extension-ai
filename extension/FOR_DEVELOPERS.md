@@ -71,7 +71,9 @@ src/
       protected_resources.test.ts
 ```
 
-Use `*.test.ts` for unit test files.
+Use `*.test.ts` for unit test files. Run only these tests with:
+
+    pnpm --dir extension exec vitest run src/
 
 ### Integration Tests
 
@@ -84,6 +86,10 @@ tests/
   integration/
     permissions_and_tools.test.ts
 ```
+
+The shared validation script builds the Rust environment preparer and sets `TEST_ENVIRONMENT_PREPARER` for integration tests that need prepared projects. Cargo validation tests default to the normal temporary directory because they run compiled binaries; if `TEST_RAM_ROOT` is set, it must permit execution. Run the shared validation from the repository root:
+
+    ./scripts/tests/test-integration.sh
 
 ### End-to-End Tests
 

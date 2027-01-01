@@ -295,6 +295,41 @@ impl<'a> RustExpressionTypes<'a> {
         }
     }
 
+    /*
+     * A structure emitted as a plain object type, holding only values that
+     * JavaScript cannot mutate in place: copying its fields copies it whole.
+     */
+    pub(crate) fn is_flat_record(&self, ty: &Type) -> bool {
+        let Some(name) = self.declared_name(ty) else {
+            return false;
+        };
+
+        let Some(structure) = self.items.iter().find_map(|item| match item {
+            Item::Struct(structure) if structure.ident == name.as_str() => Some(structure),
+            _ => None,
+        }) else {
+            return false;
+        };
+
+        let is_class = structure.derives_default().unwrap_or(true)
+            || self.items.iter().any(|item| {
+                matches!(item, Item::Impl(implementation)
+                    if implementation.trait_.is_none()
+                        && implementation.self_ty.type_name().as_deref() == Some(name.as_str())
+                        && implementation
+                            .items
+                            .iter()
+                            .any(|member| matches!(member, syn::ImplItem::Fn(_))))
+            });
+
+        !is_class
+            && matches!(structure.fields, Fields::Named(_))
+            && structure.fields.iter().all(|field| {
+                self.operand_of(&field.ty).has_value_identity()
+                    || self.std_name(&field.ty).as_deref() == Some("Duration")
+            })
+    }
+
     /* Whether copying the elements one by one copies the whole value. */
     pub(crate) fn is_shallow_copyable(&self, ty: &Type) -> bool {
         match ty {
@@ -437,7 +472,7 @@ impl<'a> RustExpressionTypes<'a> {
                             fields.unnamed.first().map(|field| field.ty.clone())
                         }
 
-                        _ => None,
+                        _ => self.web_socket_message(&tuple.path).map(|(_, ty)| ty),
                     },
                 };
 
@@ -448,6 +483,41 @@ impl<'a> RustExpressionTypes<'a> {
 
             _ => {}
         }
+    }
+
+    /*
+     * A variant of the tungstenite message, which the Node runtime represents
+     * as an externally tagged value, with the type of its payload.
+     */
+    pub(crate) fn web_socket_message(&self, path: &syn::Path) -> Option<(String, Type)> {
+        let segments: Vec<_> = path
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect();
+        let names: Vec<_> = segments.iter().map(String::as_str).collect();
+
+        let variant = match names.as_slice() {
+            ["tokio_tungstenite", "tungstenite", "Message", variant]
+            | [
+                "tokio_tungstenite",
+                "tungstenite",
+                "protocol",
+                "Message",
+                variant,
+            ]
+            | ["tungstenite", "Message", variant]
+            | ["tungstenite", "protocol", "Message", variant] => (*variant).to_owned(),
+            _ => return None,
+        };
+
+        let payload = match variant.as_str() {
+            "Text" => parse_quote!(String),
+            "Binary" | "Ping" | "Pong" | "Close" | "Frame" => parse_quote!(Vec<u8>),
+            _ => return None,
+        };
+
+        Some((variant, payload))
     }
 
     pub(crate) fn variant_fields(&self, path: &syn::Path) -> Option<&Fields> {
@@ -492,6 +562,15 @@ impl<'a> RustExpressionTypes<'a> {
     }
 
     fn infer_closure(&self, expression: &Expr, input: Option<Type>) -> Option<Type> {
+        /* A variant constructor passed by name yields its enumeration. */
+        if let Expr::Path(path) = expression
+            && self.variant_fields(&path.path).is_some()
+        {
+            let owner = path.path.segments.iter().rev().nth(1)?.ident.to_string();
+
+            return syn::parse_str(&owner).ok();
+        }
+
         let Expr::Closure(closure) = expression else {
             return None;
         };
@@ -754,18 +833,27 @@ impl<'a> RustExpressionTypes<'a> {
                     return Some(parse_quote!(Option<#value>));
                 }
 
-                let owner = segments.next()?.ident.to_string();
+                let owner = segments.next().map(|segment| segment.ident.to_string());
 
-                if owner == "tokio_tungstenite" && method == "accept_async_with_config" {
+                /* These two runtime functions may be called through a `use` item. */
+                if method == "accept_async_with_config"
+                    && matches!(owner.as_deref(), None | Some("tokio_tungstenite"))
+                {
                     return Some(parse_quote!(
                         Result<tokio_tungstenite::WebSocketStream, tokio_tungstenite::tungstenite::Error>
                     ));
                 }
 
-                if owner == "time" && method == "timeout" {
+                if method == "timeout" && matches!(owner.as_deref(), None | Some("time")) {
                     let output = self.infer(call.args.iter().nth(1)?)?;
 
                     return Some(parse_quote!(Result<#output, tokio::time::error::Elapsed>));
+                }
+
+                let owner = owner?;
+
+                if owner == "WebSocketConfig" && method == "default" {
+                    return Some(parse_quote!(WebSocketConfig));
                 }
 
                 if owner == "TcpListener" && method == "bind" {
@@ -856,6 +944,10 @@ impl<'a> RustExpressionTypes<'a> {
                         let value = receiver.type_argument(0)?;
 
                         Some(parse_quote!(Vec<#value>))
+                    }
+
+                    ("WebSocketConfig", "max_message_size" | "max_frame_size") => {
+                        Some(parse_quote!(WebSocketConfig))
                     }
 
                     ("SocketAddr", "ip") => Some(parse_quote!(std::net::IpAddr)),

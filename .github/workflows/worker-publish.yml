@@ -1,4 +1,4 @@
-name: Publish release artifacts
+name: Deliver release artifacts
 
 on:
   workflow_call:
@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write
     steps:
       - name: Create release bot token
         id: app-token
@@ -53,7 +52,7 @@ jobs:
         run: |
           cargo run --release --quiet --locked --package release-preparer -- verify .release-state .github/release-platforms.json "$SOURCE_SHA" extension extension
 
-      - name: Publish verified release
+      - name: Deliver verified GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}

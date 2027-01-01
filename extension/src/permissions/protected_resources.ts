@@ -1,3 +1,4 @@
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
@@ -22,6 +23,36 @@ export function getProtectedPatterns(): string[] {
 // .ssh still protects everything below it.
 export function isProtectedResource(resource: string): string | undefined {
   const roots = (vscode.workspace.workspaceFolders ?? []).map((folder) => resourcePath(folder.uri));
+
+  return protectedPattern(resource, roots);
+}
+
+// An editor may have been opened through an alias. Keep its displayed path,
+// but withhold its buffer if either the displayed or filesystem path is protected.
+export function isProtectedLocalDocument(resource: string): string | undefined {
+  const lexical = isProtectedResource(resource);
+
+  if (lexical !== undefined) {
+    return lexical;
+  }
+
+  const roots = (vscode.workspace.workspaceFolders ?? [])
+    .filter((folder) => folder.uri.scheme === 'file')
+    .map((folder) => canonicalOrOriginal(folder.uri.fsPath));
+
+  return protectedPattern(canonicalOrOriginal(resource), roots);
+}
+
+function canonicalOrOriginal(resource: string): string {
+  try {
+    return fs.realpathSync.native(resource);
+  } catch {
+    // An unsaved or removed document may no longer have a filesystem entry.
+    return resource;
+  }
+}
+
+function protectedPattern(resource: string, roots: string[]): string | undefined {
   const added = addedProtectedPatterns();
 
   const explicit = added.find((pattern) => pathMatches(pattern, resource, roots));

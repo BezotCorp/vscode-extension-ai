@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('vscode', async () => (await import('../../tools/tests/support/fake_vscode')).fakeVscode);
+vi.mock('vscode', async () => (await import('../../../tests/support/fake_vscode')).fakeVscode);
 vi.mock('../../i18n', () => ({
   t: (key: string, params?: Record<string, unknown>) => (params ? `${key}:${JSON.stringify(params)}` : key),
 }));

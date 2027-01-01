@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 
 import type { ToolAccessProfile } from '../../../permissions';
 import { findOpenDocument, type ResolvedPath, resolvePath, resourcePath, sha256Hex } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import type { SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { getFileError } from '../../tool_error_codes';
 import { readNumberArg, readStringArg } from '../../tool_input';
 import { toolFailure, toolSuccess } from '../../tool_result';
@@ -38,7 +38,7 @@ export class ReadFileTool implements Tool {
   };
 
   constructor(
-    private readonly accessGuard: ToolAccessGuard,
+    private readonly accessGuard: SecurityService,
     private readonly versions: FileVersionTracker,
   ) {}
 
@@ -134,8 +134,8 @@ export class ReadFileTool implements Tool {
   }
 
   // The one way to acquire existing file content, for the AI's own call and for composed tools alike.
-  // Before any bytes are obtained, the current permission state is consulted through ToolAccessGuard.
-  // ToolAccessGuard owns the permission policy and decides whether access is allowed, denied or requires
+  // Before any bytes are obtained, the current permission state is consulted through SecurityService.
+  // SecurityService owns the permission policy and decides whether access is allowed, denied or requires
   // a user decision. ReadMode only changes read semantics; it never grants access and never bypasses
   // authorization. `requester` is the tool the user is dealing with, so permission decisions and dialogs
   // are attributed to that tool.
@@ -148,7 +148,7 @@ export class ReadFileTool implements Tool {
     mode: ReadMode,
     signal?: AbortSignal,
   ): Promise<FileRead> {
-    await this.accessGuard.assertReadable(requester, resolved, false, { signal });
+    await this.accessGuard.assertReadable(requester, resourcePath(resolved.uri), false, { signal });
 
     const document =
       mode === READ_MODE_COMPOSED || mode === READ_MODE_RECHECK ? undefined : findOpenDocument(resolved.uri);

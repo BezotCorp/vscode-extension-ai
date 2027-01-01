@@ -1,107 +1,82 @@
 import type { ToolRound } from '../tools/tool_round';
 import type { ChatRole } from './chat_role';
-import { addMessageToChatSession, type ChatSession, cloneChatSession } from './chat_session';
+import type { ChatSession } from './chat_session';
 import type { ChatStorage } from './chat_storage';
-import {
-  activateMostRecentNonEmptyChatSession,
-  archiveChatSessionById,
-  type ChatStore,
-  clearActiveChatSession,
-  cloneChatStore,
-  createAndActivateChatSession,
-  createChatStore,
-  deleteTrashedChatSessionById,
-  emptyTrashedChatSessions,
-  getActiveChatSession,
-  normalizeChatStore,
-  renameChatSessionById,
-  restoreArchivedChatSessionById,
-  restoreTrashedChatSessionById,
-  setActiveChatSession,
-  trashArchivedChatSessions,
-  trashChatSessionById,
-} from './chat_store';
+import { ChatSessions, type ChatStore } from './chat_store';
 
 export class ChatManager {
-  private store: ChatStore = createChatStore();
+  private sessions = new ChatSessions();
 
   constructor(private readonly storage: ChatStorage) {}
 
   async load(): Promise<void> {
-    const stored = await this.storage.load();
-
-    this.store = stored ? normalizeChatStore(stored) : createChatStore();
-
-    activateMostRecentNonEmptyChatSession(this.store);
+    this.sessions = new ChatSessions(await this.storage.load());
+    this.sessions.activateMostRecentNonEmpty();
   }
 
   getStore(): ChatStore {
-    return cloneChatStore(this.store);
+    return this.sessions.snapshot();
   }
 
-  getActiveSession(): ChatSession | undefined {
-    return getActiveChatSession(this.store);
+  getActiveSession(): ChatSession {
+    return this.sessions.active();
   }
 
   async createSession(title?: string): Promise<ChatSession> {
-    const session = createAndActivateChatSession(this.store, title);
+    const session = this.sessions.createAndActivate(title);
 
     await this.persist();
 
-    return cloneChatSession(session);
+    return session;
   }
 
   async setActiveSession(sessionId: string): Promise<ChatSession | undefined> {
-    const session = setActiveChatSession(this.store, sessionId);
+    const session = this.sessions.activate(sessionId);
 
-    if (!session) {
-      return undefined;
+    if (session) {
+      await this.persist();
     }
 
-    await this.persist();
-
-    return cloneChatSession(session);
+    return session;
   }
 
   async renameSession(sessionId: string, title: string): Promise<void> {
-    renameChatSessionById(this.store, sessionId, title);
+    this.sessions.rename(sessionId, title);
     await this.persist();
   }
 
   async archiveSession(sessionId: string): Promise<void> {
-    archiveChatSessionById(this.store, sessionId);
+    this.sessions.archive(sessionId);
     await this.persist();
   }
 
   async restoreArchivedSession(sessionId: string): Promise<void> {
-    restoreArchivedChatSessionById(this.store, sessionId);
-
+    this.sessions.restoreArchived(sessionId);
     await this.persist();
   }
 
   async trashSession(sessionId: string): Promise<void> {
-    trashChatSessionById(this.store, sessionId);
+    this.sessions.trash(sessionId);
     await this.persist();
   }
 
   async restoreTrashedSession(sessionId: string): Promise<void> {
-    restoreTrashedChatSessionById(this.store, sessionId);
-
+    this.sessions.restoreTrashed(sessionId);
     await this.persist();
   }
 
   async trashArchivedSessions(): Promise<void> {
-    trashArchivedChatSessions(this.store);
+    this.sessions.trashArchived();
     await this.persist();
   }
 
   async deleteTrashedSession(sessionId: string): Promise<void> {
-    deleteTrashedChatSessionById(this.store, sessionId);
+    this.sessions.deleteTrashed(sessionId);
     await this.persist();
   }
 
   async emptyTrash(): Promise<void> {
-    emptyTrashedChatSessions(this.store);
+    this.sessions.emptyTrash();
     await this.persist();
   }
 
@@ -111,25 +86,20 @@ export class ChatManager {
     content: string,
     toolRounds?: ToolRound[],
   ): Promise<boolean> {
-    const session = this.store.sessions.find((candidate) => candidate.id === sessionId);
-
-    if (!session) {
+    if (!this.sessions.addMessage(sessionId, role, content, toolRounds)) {
       return false;
     }
-
-    addMessageToChatSession(session, role, content, toolRounds);
 
     await this.persist();
     return true;
   }
 
   async clearActiveSession(): Promise<void> {
-    clearActiveChatSession(this.store);
+    this.sessions.clearActive();
     await this.persist();
   }
 
   private async persist(): Promise<void> {
-    this.store = normalizeChatStore(this.store);
-    await this.storage.save(this.store);
+    await this.storage.save(this.sessions.snapshot());
   }
 }

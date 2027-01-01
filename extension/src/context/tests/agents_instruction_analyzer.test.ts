@@ -19,17 +19,14 @@ describe('AgentsInstructionAnalyzer', () => {
     await expect(
       analyzer.analyze({
         repositoryRoot: '/repo',
-        source: 'AGENTS.md',
         content: 'Repository rules',
       }),
     ).resolves.toEqual({
       instructions: [
         {
-          source: 'AGENTS.md',
           instruction: 'Commit messages must use feat:, fix: or chore:.',
         },
         {
-          source: 'AGENTS.md',
           instruction: 'Do not edit generated files.',
         },
       ],
@@ -52,7 +49,6 @@ describe('AgentsInstructionAnalyzer', () => {
     await expect(
       analyzer.analyze({
         repositoryRoot: '/repo',
-        source: 'AGENTS.md',
         content: 'Nothing operational here.',
       }),
     ).resolves.toEqual({ instructions: [] });
@@ -73,7 +69,6 @@ describe('AgentsInstructionAnalyzer', () => {
       await expect(
         analyzer.analyze({
           repositoryRoot: '/repo',
-          source: 'AGENTS.md',
           content: 'Rules',
         }),
       ).rejects.toThrow();

@@ -1,34 +1,33 @@
-use security_hub_data_schema::{SecurityHubRequest, SecurityHubResponse};
+mod acceptor;
+mod session;
+
+use std::sync::Arc;
+
+use tokio::{sync::Semaphore, task::JoinSet};
 use websocket::{LocalServer, TransportLimits};
+
+use crate::acceptor::Acceptor;
+
+/* A handshake runs inside `accept`: several acceptors keep a stalled one from delaying others. */
+const ACCEPTORS: usize = 8;
+const MAX_CONNECTIONS: usize = 64;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let server = LocalServer::bind(TransportLimits::default()).await?;
+    let server = Arc::new(LocalServer::bind(TransportLimits::default()).await?);
 
     println!("{}", server.address()?);
 
-    loop {
-        let mut connection = server.accept().await?;
+    let mut acceptors = JoinSet::new();
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
 
-        while let Some(payload) = connection.receive().await? {
-            let request: SecurityHubRequest = match serde_json::from_slice(&payload) {
-                Ok(request) => request,
-                Err(error) => {
-                    eprintln!("invalid security-hub request: {error}");
-                    continue;
-                }
-            };
-
-            let response = handle(request);
-            let encoded = serde_json::to_string(&response)?;
-
-            connection.send_text(encoded).await?;
-        }
+    for _ in 0..ACCEPTORS {
+        acceptors.spawn(Acceptor::new(Arc::clone(&server), Arc::clone(&slots)).run());
     }
-}
 
-fn handle(request: SecurityHubRequest) -> SecurityHubResponse {
-    match request {
-        SecurityHubRequest::Ping => SecurityHubResponse::Pong,
+    while let Some(outcome) = acceptors.join_next().await {
+        outcome?;
     }
+
+    Ok(())
 }

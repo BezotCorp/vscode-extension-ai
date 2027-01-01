@@ -1,54 +1,64 @@
 pub(crate) struct WebSocketHandshake;
 
 impl WebSocketHandshake {
-    pub(crate) const CONTENT: &'static str = r#"async function acceptWebSocket(
+    pub(crate) const CONTENT: &'static str = r#"const MAX_HANDSHAKE_BYTES = 65_536;
+const MAX_HANDSHAKE_HEADERS = 124;
+
+async function acceptWebSocket(
   socket: Socket,
 ): Promise<SocketReader> {
   const reader = new SocketReader(socket);
-  const head = (await reader.readUntil("\r\n\r\n")).toString(
-    "utf8",
-  );
+  const head = (
+    await reader.readUntil("\r\n\r\n", MAX_HANDSHAKE_BYTES)
+  ).toString("utf8");
 
   const [requestLine, ...lines] = head.split("\r\n");
-  const [method, , protocol] = (requestLine ?? "").split(" ");
+  const [method, target, protocol, ...rest] = (requestLine ?? "").split(" ");
 
   if (
     method === undefined ||
+    target === undefined ||
+    target === "" ||
     protocol === undefined ||
-    !protocol.startsWith("HTTP/")
+    rest.length > 0 ||
+    !/^HTTP\/1\.[1-9]$/.test(protocol)
   ) {
     throw new Error("invalid HTTP request line");
   }
 
-  const headers = new Map<string, string>();
+  if (lines.length > MAX_HANDSHAKE_HEADERS) {
+    throw new Error("too many WebSocket handshake headers");
+  }
+
+  const headers = new Map<string, string[]>();
 
   for (const line of lines) {
     const colon = line.indexOf(":");
+    const name = line.slice(0, colon).toLowerCase();
 
-    if (colon <= 0) {
+    if (colon <= 0 || name !== name.trim()) {
       throw new Error("invalid HTTP header");
     }
 
-    headers.set(
-      line.slice(0, colon).trim().toLowerCase(),
-      line.slice(colon + 1).trim(),
-    );
+    headers.set(name, [...(headers.get(name) ?? []), line.slice(colon + 1).trim()]);
   }
 
-  const key = headers.get("sec-websocket-key");
-  const upgrade = headers.get("upgrade")?.toLowerCase();
-  const connection = headers
-    .get("connection")
-    ?.toLowerCase()
-    .split(",")
-    .map((value) => value.trim());
+  const [key, ...otherKeys] = headers.get("sec-websocket-key") ?? [];
+  const tokens = (name: string): string[] =>
+    (headers.get(name) ?? [])
+      .flatMap((value) => value.split(","))
+      .map((value) => value.trim().toLowerCase());
 
   if (
     method !== "GET" ||
-    upgrade !== "websocket" ||
-    connection === undefined ||
-    !connection.includes("upgrade") ||
-    key === undefined
+    !tokens("upgrade").includes("websocket") ||
+    !tokens("connection").includes("upgrade") ||
+    headers.get("sec-websocket-version")?.join() !== "13" ||
+    key === undefined ||
+    !/^[A-Za-z0-9+/]{22}==$/.test(key) ||
+    Buffer.from(key, "base64").length !== 16 ||
+    Buffer.from(key, "base64").toString("base64") !== key ||
+    otherKeys.length > 0
   ) {
     throw new Error("invalid WebSocket upgrade request");
   }

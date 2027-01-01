@@ -37,7 +37,13 @@ impl LocalServerConnection {
                         .map_err(TransportError::Send)?;
                 }
                 Message::Pong(_) => {}
-                Message::Close(_) => return Ok(None),
+                Message::Close(_) => {
+                    // Reading again sends the queued reply; a peer already gone
+                    // changes nothing.
+                    let _ = self.socket.next().await;
+
+                    return Ok(None);
+                }
                 Message::Frame(_) => {
                     return Err(TransportError::UnsupportedMessage);
                 }

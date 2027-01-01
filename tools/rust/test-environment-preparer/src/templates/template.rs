@@ -1,6 +1,8 @@
 use std::{
+    collections::BTreeMap,
     error::Error,
-    fs,
+    fs::{self, OpenOptions},
+    io::Write,
     path::{Component, Path, PathBuf},
 };
 
@@ -14,7 +16,13 @@ pub(crate) struct Template {
     name: String,
     description: String,
     arguments: Vec<String>,
-    path: PathBuf,
+    path: Option<PathBuf>,
+    #[serde(default)]
+    directories: Vec<PathBuf>,
+    #[serde(default)]
+    numbered_empty_files: BTreeMap<PathBuf, usize>,
+    #[serde(default)]
+    files: BTreeMap<PathBuf, String>,
 }
 
 impl Template {
@@ -46,7 +54,25 @@ impl Template {
             return Err(format!("invalid template arguments: {}", self.id,).into());
         }
 
-        self.source(root)?;
+        if let Some(path) = &self.path {
+            self.source(root, path)?;
+        }
+
+        for path in &self.directories {
+            Self::validate_relative(path)?;
+        }
+
+        for path in self.files.keys() {
+            Self::validate_relative(path)?;
+        }
+
+        for (path, count) in &self.numbered_empty_files {
+            Self::validate_relative(path)?;
+
+            if *count == 0 || *count > 10_000 {
+                return Err("invalid numbered empty file count".into());
+            }
+        }
 
         Ok(())
     }
@@ -56,26 +82,70 @@ impl Template {
         root: &Path,
         destination: &Path,
     ) -> Result<(), Box<dyn Error>> {
-        let source = self.source(root)?;
+        if let Some(path) = &self.path {
+            Self::copy_directory(&self.source(root, path)?, destination)?;
+        }
 
-        Self::copy_directory(&source, destination)
+        for path in &self.directories {
+            fs::create_dir_all(destination.join(path))?;
+        }
+
+        for (path, count) in &self.numbered_empty_files {
+            let directory = destination.join(path);
+            fs::create_dir_all(&directory)?;
+
+            for index in 0..*count {
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(directory.join(format!("f{index}.txt")))?;
+            }
+        }
+
+        for (path, content) in &self.files {
+            let target = destination.join(path);
+
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)?
+                .write_all(content.as_bytes())?;
+        }
+
+        Ok(())
     }
 
-    fn source(&self, root: &Path) -> Result<PathBuf, Box<dyn Error>> {
-        if self.path.as_os_str().is_empty() {
-            return Err("empty template path".into());
+    fn validate_relative(path: &Path) -> Result<(), Box<dyn Error>> {
+        if path.as_os_str().is_empty()
+            || path
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(format!("invalid template path: {}", path.display()).into());
         }
+
+        Ok(())
+    }
+
+    fn source(&self, root: &Path, path: &Path) -> Result<PathBuf, Box<dyn Error>> {
+        Self::validate_relative(path)?;
 
         let mut source = root.canonicalize()?;
 
-        for component in self.path.components() {
+        for component in path.components() {
             let Component::Normal(name) = component else {
-                return Err(format!("invalid template path: {}", self.path.display(),).into());
+                return Err(format!("invalid template path: {}", path.display(),).into());
             };
 
             source.push(name);
 
-            let metadata = fs::symlink_metadata(&source)?;
+            let metadata = fs::symlink_metadata(&source).map_err(|error| {
+                format!("cannot inspect template path {}: {error}", source.display())
+            })?;
 
             if metadata.file_type().is_symlink() || !metadata.is_dir() {
                 return Err(format!("invalid template directory: {}", source.display(),).into());

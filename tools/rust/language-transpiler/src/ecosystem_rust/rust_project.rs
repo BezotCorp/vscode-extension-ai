@@ -98,6 +98,10 @@ impl RustProject {
         })
     }
 
+    pub(crate) fn publish_as(&mut self, name: Option<&str>, publish: Option<bool>) {
+        self.package.publish_as(name, publish);
+    }
+
     pub(crate) fn package(&self) -> &CargoPackage {
         &self.package
     }
