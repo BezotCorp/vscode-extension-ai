@@ -5,7 +5,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 cd "$ROOT"
 
-# Make the environment preparer available to integration tests.cargo build --locked --package test-environment-preparer
+# Make the environment preparer available to integration tests.
+cargo build --locked --package test-environment-preparer
 
 TARGET_DIRECTORY="$(cargo metadata --locked --no-deps --format-version 1 | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).target_directory')"
 
