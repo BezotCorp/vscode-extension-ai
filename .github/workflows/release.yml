@@ -43,6 +43,7 @@ jobs:
     if: >-
       always() && !cancelled() &&
       needs.version.result == 'success' &&
+      needs.version.outputs.source-sha != '' &&
       (needs.publish.result == 'success' ||
       (needs.version.outputs.publish == 'false' &&
       needs.publish.result == 'skipped'))
@@ -56,13 +57,8 @@ jobs:
       version: ${{ needs.version.outputs.version }}
 
   sync:
-    needs: [version, publish]
-    if: >-
-      always() && !cancelled() &&
-      needs.version.result == 'success' &&
-      (needs.publish.result == 'success' ||
-      (needs.version.outputs.publish == 'false' &&
-      needs.publish.result == 'skipped'))
+    needs: version
+    if: always() && !cancelled()
     uses: ./.github/workflows/worker-sync.yml
     secrets: inherit
     permissions:
