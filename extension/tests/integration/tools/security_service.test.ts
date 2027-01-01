@@ -172,7 +172,7 @@ describe('security service for AI project operations', () => {
 
     expect(systemBackend.run).not.toHaveBeenCalled();
     expect(human.requests[0]).toContain('dialog.reason.structural');
-    expect(human.requests[0]).toContain(path.join(systemCargo, 'domain'));
+    expect(human.requests[0]).toContain(JSON.stringify(path.join(systemCargo, 'domain')).slice(1, -1));
   });
 
   it('rechecks the selected window after a human decision', async () => {
