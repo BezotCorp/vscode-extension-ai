@@ -106,37 +106,42 @@ delivery_required() {
 }
 
 CURRENT_TAG_SHA=$(tag_commit "$CURRENT_VERSION")
+CURRENT_RELEASE_SHA=""
 
-if [ -z "$CURRENT_TAG_SHA" ]; then
-  # Find the first-parent commit that introduced the declared version.
-  while read -r candidate; do
-    candidate_version=$(git show "$candidate:extension/package.json" |
-      jq -er .version)
+# Recover only releases prepared by the release pipeline.
+while read -r candidate; do
+  [ -n "$candidate" ] || continue
 
-    if [ "$candidate_version" != "$CURRENT_VERSION" ]; then
-      break
-    fi
+  PREVIOUS_SOURCE=$(./scripts/github/release-merge-source.sh "$candidate")
 
-    CURRENT_TAG_SHA="$candidate"
-  done < <(git rev-list --first-parent "$MAIN_SHA")
+  if [ -z "$PREVIOUS_SOURCE" ]; then
+    continue
+  fi
 
-  [ -n "$CURRENT_TAG_SHA" ]
+  candidate_version=$(git show "$candidate:extension/package.json" |
+    jq -er .version)
 
-  PREVIOUS_SOURCE=$(./scripts/github/release-merge-source.sh \
-    "$CURRENT_TAG_SHA")
-
-  [ -n "$PREVIOUS_SOURCE" ]
+  if [ "$candidate_version" != "$CURRENT_VERSION" ]; then
+    break
+  fi
 
   validate_prepared_commit "$PREVIOUS_SOURCE" \
-    "$(git rev-parse "$CURRENT_TAG_SHA^2")"
+    "$(git rev-parse "$candidate^2")"
 
-  ensure_version_tag "$CURRENT_VERSION" "$CURRENT_TAG_SHA"
+  CURRENT_RELEASE_SHA="$candidate"
+
+  ensure_version_tag "$CURRENT_VERSION" "$CURRENT_RELEASE_SHA"
+  break
+done < <(
+  git log --first-parent --merges \
+    --format=%H \
+    --grep='^chore: release version bump$' \
+    "$MAIN_SHA"
+)
+
+if [ -n "$CURRENT_TAG_SHA" ]; then
+  git merge-base --is-ancestor "$CURRENT_TAG_SHA" "$MAIN_SHA"
 fi
-
-git merge-base --is-ancestor "$CURRENT_TAG_SHA" "$MAIN_SHA"
-
-[ "$(git show "$CURRENT_TAG_SHA:extension/package.json" |
-  jq -er .version)" = "$CURRENT_VERSION" ]
 
 REFERENCES=$(gh api --paginate \
   "repos/$REPO/git/matching-refs/heads/$BRANCH" \
@@ -163,8 +168,13 @@ if [ -z "$PREPARED_SHA" ] || [ "$PREPARED_SHA" = "$SOURCE_SHA" ]; then
   VERSION=$(version)
 
   if [ "$VERSION" = "$CURRENT_VERSION" ]; then
-    REQUIRED=$(delivery_required "$VERSION" "$CURRENT_TAG_SHA")
-    output "$REQUIRED" "$VERSION" "$CURRENT_TAG_SHA"
+    if [ -n "$CURRENT_RELEASE_SHA" ]; then
+      REQUIRED=$(delivery_required "$VERSION" "$CURRENT_RELEASE_SHA")
+      output "$REQUIRED" "$VERSION" "$CURRENT_RELEASE_SHA"
+    else
+      output false "$VERSION" ""
+    fi
+
     exit 0
   fi
 
