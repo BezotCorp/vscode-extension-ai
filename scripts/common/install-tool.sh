@@ -10,6 +10,7 @@ tool_release() {
     --show-error
     --location
     --retry 3
+    --retry-all-errors
     --header "Accept: application/vnd.github+json"
   )
 
@@ -95,7 +96,7 @@ tool_install_asset() (
     fi
   ' EXIT
 
-  curl --fail --silent --show-error --location --retry 3 \
+  curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
     "$url" \
     --output "$directory/$name.tar.gz"
 
