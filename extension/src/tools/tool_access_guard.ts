@@ -3,16 +3,33 @@ import { t } from '../i18n';
 import {
   type AccessRequest,
   type AutonomyMode,
+  contentEffect,
   isProtectedResource,
   type PermissionCapability,
   PermissionError,
+  type PermissionOperation,
   type PermissionRequest,
   type PermissionStore,
+  type PermissionTarget,
+  removalEffect,
   sanitizeForPrompt,
   type ToolAccessProfile,
 } from '../permissions';
-import { describeCriticalPath, type ResolvedPath, resourcePath, type StructuralWorkspace } from '../workspace';
+import type { PermissionResource } from '../permissions/permission_resource';
+import type { ResolvedPermissionRequest } from '../permissions/resolved_permission_request';
+import type { ResourceBoundary } from '../permissions/resource_boundary';
+import {
+  describeCriticalPath,
+  parseResourceUri,
+  type ResolvedPath,
+  resolvePath,
+  resourcePath,
+  type StructuralWorkspace,
+} from '../workspace';
 import type { GuardOptions } from './guard_options';
+import { protectedTreeEntries } from './local/filesystem/protected_tree_entry';
+import type { SecurityAuthorization } from './security_authorization';
+import type { SecurityService } from './security_service';
 import { MAX_DETAIL_LINE_CHARS, MAX_DETAIL_LINES } from './tool_dialog_limits';
 import { ACTION_LABELS, buttons, CRITICAL_REASON_KEYS, LIFETIME_FOR_MODEL } from './tool_dialog_texts';
 
@@ -21,6 +38,19 @@ function criticalReasonForUser(why: string | undefined): string {
 
   return key ? t(key) : (why ?? '');
 }
+
+const MUTATIONS: ReadonlySet<PermissionOperation> = new Set(['create', 'write', 'delete', 'move']);
+
+type Concern =
+  | { kind: 'critical' }
+  | { kind: 'protected'; pattern: string }
+  | { kind: 'outside'; resources: PermissionResource[] }
+  | { kind: 'tool'; explicitAsk: boolean }
+  | { kind: 'mustAsk' };
+
+type EffectSource = Pick<PermissionRequest, 'tool' | 'resources' | 'effects'> & {
+  operation?: PermissionOperation;
+};
 
 // Tool permission and filesystem-resource permission are separate.
 //
@@ -32,7 +62,7 @@ function criticalReasonForUser(why: string | undefined): string {
 // or a detected structural workspace for the current session or all sessions.
 //
 // Protected and critical resources never inherit remembered resource grants.
-export class ToolAccessGuard {
+export class ToolAccessGuard implements SecurityService {
   private readonly refusedEffects = new Map<string, string>();
 
   constructor(
@@ -46,36 +76,33 @@ export class ToolAccessGuard {
 
   async assertReadable(
     tool: ToolAccessProfile,
-    resolved: ResolvedPath,
+    fsPath: string,
     isDirectory: boolean,
     options: GuardOptions = {},
-  ): Promise<void> {
-    await this.assertPath(tool, 'read', resolved, isDirectory, options);
+  ): Promise<SecurityAuthorization> {
+    return this.assertPath(tool, 'read', fsPath, isDirectory, options);
   }
 
   async assertPath(
     tool: ToolAccessProfile,
     capability: PermissionCapability,
-    resolved: ResolvedPath,
+    fsPath: string,
     isDirectory = false,
     options: GuardOptions = {},
-  ): Promise<void> {
-    const fsPath = resourcePath(resolved.uri);
+  ): Promise<SecurityAuthorization> {
+    const directory = await isDirectoryOnDisk(fsPath, isDirectory);
+    const kind = directory ? 'folder' : 'file';
 
-    await this.authorize(
+    return this.authorize(
       {
         tool,
-        action: `${ACTION_LABELS[capability]} ${isDirectory ? 'folder' : 'file'} ${sanitizeForPrompt(fsPath)}`,
-
-        actionLabel: t(`action.${capability}.${isDirectory ? 'folder' : 'file'}`, { path: sanitizeForPrompt(fsPath) }),
-
-        resources: [this.permissionResource(resolved, isDirectory)],
-
-        detail: this.withProtectedInside(options.detail, options.protectedDescendant),
-        protectedDescendant: options.protectedDescendant,
+        action: `${ACTION_LABELS[capability]} ${kind} ${sanitizeForPrompt(fsPath)}`,
+        actionLabel: t(`action.${capability}.${kind}`, { path: sanitizeForPrompt(fsPath) }),
+        resources: [{ path: fsPath, isDirectory: directory }],
+        operation: capability,
+        detail: options.detail,
         effects: options.effects,
-
-        access: this.accessFor(capability, [resolved], options.access),
+        access: options.access,
       },
       options.signal,
     );
@@ -83,113 +110,141 @@ export class ToolAccessGuard {
 
   async assertMove(
     tool: ToolAccessProfile,
-    source: ResolvedPath,
-    destination: ResolvedPath,
+    source: string,
+    destination: string,
     isDirectory: boolean,
     options: GuardOptions = {},
-  ): Promise<void> {
-    await this.authorize(
+  ): Promise<SecurityAuthorization> {
+    const directory = await isDirectoryOnDisk(source, isDirectory);
+    const kind = directory ? 'folder' : 'file';
+
+    return this.authorize(
       {
         tool,
-
-        action: `move ${isDirectory ? 'folder' : 'file'} ${sanitizeForPrompt(resourcePath(source.uri))}`,
-
-        actionLabel: t(`action.move.${isDirectory ? 'folder' : 'file'}`, {
-          path: sanitizeForPrompt(resourcePath(source.uri)),
-        }),
-
-        resources: [this.permissionResource(source, isDirectory), this.permissionResource(destination, isDirectory)],
-
-        detail: [
-          t('detail.destination', {
-            path: sanitizeForPrompt(resourcePath(destination.uri)),
-          }),
-          options.detail,
-          options.protectedDescendant
-            ? t('detail.protectedInside', { path: sanitizeForPrompt(options.protectedDescendant) })
-            : undefined,
-        ]
+        action: `move ${kind} ${sanitizeForPrompt(source)}`,
+        actionLabel: t(`action.move.${kind}`, { path: sanitizeForPrompt(source) }),
+        resources: [
+          { path: source, isDirectory: directory },
+          { path: destination, isDirectory: directory },
+        ],
+        operation: 'move',
+        detail: [t('detail.destination', { path: sanitizeForPrompt(destination) }), options.detail]
           .filter(Boolean)
           .join('\n'),
-
-        protectedDescendant: options.protectedDescendant,
         effects: options.effects,
-
-        access: this.accessFor('move', [source, destination], options.access),
+        access: options.access,
       },
       options.signal,
     );
   }
 
-  private withProtectedInside(detail: string | undefined, descendant: string | undefined): string | undefined {
-    if (descendant === undefined) {
-      return detail;
-    }
-
-    return [detail, t('detail.protectedInside', { path: sanitizeForPrompt(descendant) })].filter(Boolean).join('\n');
-  }
-
-  private permissionResource(resolved: ResolvedPath, isDirectory: boolean): PermissionRequest['resources'][number] {
+  private permissionResource(resolved: ResolvedPath, isDirectory: boolean): PermissionResource {
     const fsPath = resourcePath(resolved.uri);
-
-    if (resolved.insideCurrentWindow) {
-      return {
-        path: fsPath,
-        isDirectory,
-
-        boundary: {
+    const boundary: ResourceBoundary = resolved.insideCurrentWindow
+      ? {
           kind: 'currentWindow',
-
           root: resolved.currentWindowRoot ? resourcePath(resolved.currentWindowRoot) : fsPath,
-        },
-      };
-    }
+        }
+      : resolved.structuralWorkspace
+        ? { kind: 'structuralWorkspace', workspace: resolved.structuralWorkspace }
+        : { kind: 'external' };
 
-    if (resolved.structuralWorkspace) {
-      return {
-        path: fsPath,
-        isDirectory,
-
-        boundary: {
-          kind: 'structuralWorkspace',
-
-          workspace: resolved.structuralWorkspace,
-        },
-      };
-    }
-
-    return {
-      path: fsPath,
-      isDirectory,
-      boundary: {
-        kind: 'external',
-      },
-    };
+    return { path: fsPath, isDirectory, boundary };
   }
 
   private accessFor(
-    capability: PermissionCapability,
+    operation: PermissionOperation,
     paths: ResolvedPath[],
     announced?: AccessRequest,
-  ): NonNullable<PermissionRequest['access']> {
-    const whyCritical =
-      capability === 'read' || capability === 'search'
-        ? undefined
-        : paths.map(describeCriticalPath).find((why) => why !== undefined);
+  ): NonNullable<ResolvedPermissionRequest['access']> {
+    const whyCritical = MUTATIONS.has(operation)
+      ? paths.map(describeCriticalPath).find((why) => why !== undefined)
+      : undefined;
 
     if (whyCritical !== undefined) {
-      return {
-        required: 'critical',
-        announced,
-        whyCritical,
-      };
+      return { required: 'critical', announced, whyCritical };
     }
 
     return {
       required: paths.every((candidate) => candidate.insideCurrentWindow) ? 'normal' : 'elevated',
-
       announced,
     };
+  }
+
+  // Everything the decision depends on, established from the filesystem and the current settings. Nothing a tool
+  // claims about a resource is taken on trust.
+  private async classify(request: PermissionRequest, signal?: AbortSignal): Promise<ResolvedPermissionRequest> {
+    const paths: ResolvedPath[] = [];
+    const resources: PermissionResource[] = [];
+
+    for (const target of request.resources) {
+      const resolved = await resolvePath(target.path);
+
+      // A tool will execute on the path it selected. Never authorize a different target.
+      if (resourcePath(resolved.uri) !== target.path) {
+        throw new PermissionError(
+          'policy',
+          'resource_changed',
+          'The selected resource changed before authorization completed. Nothing was executed. Resolve it again.',
+          target.path,
+        );
+      }
+
+      paths.push(resolved);
+      resources.push(
+        this.permissionResource(resolved, await isDirectoryOnDisk(target.path, target.isDirectory, resolved.uri)),
+      );
+    }
+
+    return {
+      ...request,
+      resources,
+      protection: await this.protectionFor(request, paths, resources, signal),
+      access: this.accessFor(request.operation, paths, request.access),
+    };
+  }
+
+  private async protectionFor(
+    request: PermissionRequest,
+    paths: ResolvedPath[],
+    resources: PermissionResource[],
+    signal?: AbortSignal,
+  ): Promise<ResolvedPermissionRequest['protection']> {
+    const protectedPaths = new Map<string, string>();
+    const inspect = (candidate: string): void => {
+      const pattern = isProtectedResource(candidate);
+
+      if (pattern !== undefined) {
+        protectedPaths.set(candidate, pattern);
+      }
+    };
+
+    for (const candidate of [...resources.map((resource) => resource.path), ...(request.reaches ?? [])]) {
+      inspect(candidate);
+    }
+
+    if (
+      (request.operation === 'delete' || request.operation === 'move') &&
+      resources[0]?.isDirectory &&
+      !resources.some((resource) => protectedPaths.has(resource.path))
+    ) {
+      for await (const entry of protectedTreeEntries(
+        paths[0].uri,
+        (candidate) => this.isProtected(candidate),
+        signal,
+        request.operation === 'move' ? paths[1]?.uri : undefined,
+      )) {
+        inspect(resourcePath(entry.source));
+
+        if (entry.destination) {
+          inspect(resourcePath(entry.destination));
+        }
+      }
+    }
+
+    return [...protectedPaths]
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([path, pattern]) => ({ path, pattern }));
   }
 
   unavailableReason(tool: ToolAccessProfile): string | undefined {
@@ -210,7 +265,7 @@ export class ToolAccessGuard {
     return isProtectedResource(fsPath) !== undefined;
   }
 
-  async authorize(request: PermissionRequest, signal?: AbortSignal): Promise<void> {
+  private assertPolicy(request: Pick<PermissionRequest, 'tool' | 'action' | 'resources'>): void {
     const tool = request.tool;
 
     const key = tool.permissionKey ?? tool.id;
@@ -250,88 +305,181 @@ export class ToolAccessGuard {
         firstResource,
       );
     }
+  }
 
+  assertAvailable(
+    tool: ToolAccessProfile,
+    action: string,
+    signal?: AbortSignal,
+    resources: PermissionTarget[] = [],
+  ): void {
+    const request = { tool, action, resources };
+
+    this.assertPolicy(request);
     this.assertNotRefusedEarlier(request);
 
-    const critical = request.access?.required === 'critical';
+    if (signal?.aborted) {
+      throw cancelledWhileWaiting(request);
+    }
+  }
 
-    if (critical) {
-      this.assertCriticalJustified(request);
+  async authorize(request: PermissionRequest, signal?: AbortSignal): Promise<SecurityAuthorization> {
+    this.assertPolicy(request);
 
-      await this.ask(request, t('dialog.reason.critical'), [buttons.allowOnce, buttons.deny], signal);
-
-      return;
+    if (signal?.aborted) {
+      throw cancelledWhileWaiting(request);
     }
 
-    const protection = [...request.resources.map((resource) => resource.path), request.protectedDescendant]
-      .map((candidate) => (candidate === undefined ? undefined : isProtectedResource(candidate)))
-      .find((pattern) => pattern !== undefined);
+    const mutatesThroughReader = request.tool.readOnlyCompatible && MUTATIONS.has(request.operation);
 
-    if (protection !== undefined) {
-      await this.ask(
-        request,
-        t('dialog.reason.protected', { pattern: protection }),
-        [buttons.allowOnce, buttons.deny],
-        signal,
+    if ((request.operation === 'tool') !== (request.resources.length === 0) || mutatesThroughReader) {
+      throw new PermissionError(
+        'policy',
+        'invalid_permission_scope',
+        'Invalid permission scope. Nothing was executed.',
       );
-
-      return;
     }
 
-    const outside = request.resources.filter((resource) => resource.boundary.kind !== 'currentWindow');
+    const classified = await this.classify(request, signal);
+    const standing = await this.decide(classified, signal);
+    const scope = scopeOf(classified);
 
+    const revalidate = async () => {
+      // A modal or a project preparation step may outlive the selected window, a protection or a permission.
+      const current = await this.classify(request, signal);
+
+      if (scopeOf(current) !== scope) {
+        throw new PermissionError(
+          'policy',
+          'resource_changed',
+          'The permission scope changed before the operation could run. Nothing was executed.',
+          request.resources[0]?.path,
+        );
+      }
+
+      this.assertPolicy(request);
+      this.assertNotRefusedEarlier(current);
+
+      if (standing && this.concern(current) !== undefined) {
+        throw new PermissionError(
+          'policy',
+          'permission_revoked',
+          'The permission this operation relied on no longer applies. Nothing was executed.',
+          request.resources[0]?.path,
+        );
+      }
+
+      if (signal?.aborted) {
+        throw cancelledWhileWaiting(request);
+      }
+    };
+
+    await revalidate();
+
+    return { revalidate };
+  }
+
+  // Why the user has to be asked, or nothing when a setting, a mode or a remembered grant already allows the request.
+  private concern(request: ResolvedPermissionRequest): Concern | undefined {
+    if (request.access?.required === 'critical') {
+      return { kind: 'critical' };
+    }
+
+    if (request.protection.length > 0) {
+      return { kind: 'protected', pattern: [...new Set(request.protection.map(({ pattern }) => pattern))].join(', ') };
+    }
+
+    if (request.mustAsk) {
+      return { kind: 'mustAsk' };
+    }
+
+    const key = request.tool.permissionKey ?? request.tool.id;
+    const decision = this.store.resolve(key);
     const explicitAsk = decision?.policy === 'ask';
+    const outside = request.resources.filter((resource) => resource.boundary.kind !== 'currentWindow');
 
     if (outside.length > 0) {
       const ungranted = outside.filter((resource) => this.store.isResourceAllowed(key, resource.path) === undefined);
 
       if (ungranted.length > 0) {
-        await this.askResourceAccess(request, key, ungranted, signal);
-
-        return;
+        return { kind: 'outside', resources: ungranted };
       }
 
       // A remembered resource grant is already a specific authorization for
       // this tool + resource. Only an explicit "ask every time" overrides it.
       if (!explicitAsk) {
-        return;
+        return undefined;
       }
     }
 
-    const policy = decision?.policy ?? tool.permissionDefault;
+    const mode = this.getMode();
 
-    if (policy === 'allow') {
-      return;
+    if ((decision?.policy ?? request.tool.permissionDefault) === 'allow' || (mode === 'auto' && !explicitAsk)) {
+      return undefined;
     }
 
-    if (mode === 'auto' && !explicitAsk) {
-      return;
+    // acceptEdits covers file changes only: a tool that edits files still asks before running commands.
+    if (mode === 'acceptEdits' && request.tool.editsFiles && MUTATIONS.has(request.operation) && !explicitAsk) {
+      return undefined;
     }
 
-    if (mode === 'acceptEdits' && tool.editsFiles && !explicitAsk) {
-      return;
+    return { kind: 'tool', explicitAsk };
+  }
+
+  // Obtains the decision. True when it rests on a standing permission, which can later be withdrawn; false when the
+  // user allowed this one operation.
+  private async decide(request: ResolvedPermissionRequest, signal?: AbortSignal): Promise<boolean> {
+    this.assertPolicy(request);
+    this.assertNotRefusedEarlier(request);
+
+    const concern = this.concern(request);
+
+    if (concern === undefined) {
+      return true;
     }
 
-    const answer = await this.ask(
-      request,
-      explicitAsk ? t('dialog.reason.askEvery', { tool: tool.name }) : undefined,
-      [buttons.allowOnce, buttons.allowToolCurrentSession, buttons.allowToolAllSessions, buttons.deny],
-      signal,
-    );
+    const once = [buttons.allowOnce, buttons.deny];
+    const key = request.tool.permissionKey ?? request.tool.id;
 
-    if (answer.choice === buttons.allowToolCurrentSession) {
-      await this.store.set(key, 'allow', 'currentSession');
+    switch (concern.kind) {
+      case 'critical':
+        this.assertCriticalJustified(request);
+        await this.ask(request, t('dialog.reason.critical'), once, signal);
+        return false;
+      case 'protected':
+        await this.ask(request, t('dialog.reason.protected', { pattern: concern.pattern }), once, signal);
+        return false;
+      case 'mustAsk':
+        await this.ask(request, undefined, once, signal);
+        return false;
+      case 'outside':
+        await this.askResourceAccess(request, key, concern.resources, signal);
+        break;
+      case 'tool': {
+        const answer = await this.ask(
+          request,
+          concern.explicitAsk ? t('dialog.reason.askEvery', { tool: request.tool.name }) : undefined,
+          [buttons.allowOnce, buttons.allowToolCurrentSession, buttons.allowToolAllSessions, buttons.deny],
+          signal,
+        );
+
+        if (answer.choice === buttons.allowToolCurrentSession) {
+          await this.store.set(key, 'allow', 'currentSession');
+        }
+
+        if (answer.choice === buttons.allowToolAllSessions) {
+          await this.store.set(key, 'allow', 'allSessions');
+        }
+      }
     }
 
-    if (answer.choice === buttons.allowToolAllSessions) {
-      await this.store.set(key, 'allow', 'allSessions');
-    }
+    return this.concern(request) === undefined;
   }
 
   private async askResourceAccess(
-    request: PermissionRequest,
+    request: ResolvedPermissionRequest,
     toolId: string,
-    resources: PermissionRequest['resources'],
+    resources: ResolvedPermissionRequest['resources'],
     signal?: AbortSignal,
   ): Promise<void> {
     const structural = commonStructuralWorkspace(resources);
@@ -376,7 +524,7 @@ export class ToolAccessGuard {
     }
   }
 
-  private assertCriticalJustified(request: PermissionRequest): void {
+  private assertCriticalJustified(request: ResolvedPermissionRequest): void {
     const announced = request.access?.announced;
 
     const reason = announced?.kind === 'critical' ? announced.reason.trim() : '';
@@ -400,21 +548,18 @@ export class ToolAccessGuard {
     );
   }
 
-  private effectsOf(request: PermissionRequest): string[] {
-    if (request.effects) {
-      return request.effects;
-    }
-
+  private effectsOf(request: EffectSource): string[] {
     const key = request.tool.permissionKey ?? request.tool.id;
+    const declared = request.effects?.length
+      ? request.effects
+      : request.resources.length === 0
+        ? [`tool:${key}`]
+        : request.resources.map((resource) => `tool:${key}:${resource.path}`);
 
-    if (request.resources.length === 0) {
-      return [`tool:${key}`];
-    }
-
-    return request.resources.map((resource) => `tool:${key}:${resource.path}`);
+    return [...new Set([...declared, ...resourceEffects(request.operation, request.resources)])];
   }
 
-  private assertNotRefusedEarlier(request: PermissionRequest): void {
+  private assertNotRefusedEarlier(request: EffectSource & Pick<PermissionRequest, 'action'>): void {
     const earlier = this.effectsOf(request).find((effect) => this.refusedEffects.has(effect));
 
     if (earlier === undefined) {
@@ -433,7 +578,7 @@ export class ToolAccessGuard {
   }
 
   private async ask(
-    request: PermissionRequest,
+    request: ResolvedPermissionRequest,
     reason: string | undefined,
     choices: string[],
     signal?: AbortSignal,
@@ -460,7 +605,7 @@ export class ToolAccessGuard {
 
       critical ? t('dialog.action', { action: shownAction }) : undefined,
 
-      critical && request.resources.length > 0
+      request.resources.length > 0
         ? t('dialog.target', {
             target: request.resources.map((resource) => sanitizeForPrompt(resource.path)).join(' -> '),
           })
@@ -479,6 +624,15 @@ export class ToolAccessGuard {
         : undefined,
 
       request.detail ? formatDetail(request.detail) : undefined,
+
+      request.protection.length > 0
+        ? formatDetail(
+            request.protection
+              .filter(({ path }) => !request.resources.some((resource) => resource.path === path))
+              .map(({ path }) => t('detail.protectedInside', { path: sanitizeForPrompt(path) }))
+              .join('\n'),
+          )
+        : undefined,
 
       reason,
 
@@ -572,7 +726,50 @@ export class ToolAccessGuard {
   }
 }
 
-function commonStructuralWorkspace(resources: PermissionRequest['resources']): StructuralWorkspace | undefined {
+// A tool's claim is only used for a resource that does not exist yet.
+async function isDirectoryOnDisk(fsPath: string, claimed: boolean, known?: vscode.Uri): Promise<boolean> {
+  try {
+    const stat = await vscode.workspace.fs.stat(known ?? parseResourceUri(fsPath) ?? vscode.Uri.file(fsPath));
+
+    return Boolean(stat.type & vscode.FileType.Directory);
+  } catch (error) {
+    const code = (error as { code?: string } | null)?.code;
+
+    if (code !== 'FileNotFound' && code !== 'ENOENT') {
+      throw error;
+    }
+
+    return claimed;
+  }
+}
+
+// The keys a refusal is remembered under for what an operation does to files, whichever tool asked.
+function resourceEffects(operation: PermissionOperation | undefined, resources: PermissionTarget[]): string[] {
+  const [first, second] = resources;
+
+  if (!first) {
+    return [];
+  }
+
+  switch (operation) {
+    case 'create':
+    case 'write':
+      return [contentEffect(first.path)];
+    case 'delete':
+      return [removalEffect(first.path)];
+    case 'move':
+      return [removalEffect(first.path), ...(second ? [contentEffect(second.path)] : [])];
+    default:
+      return [];
+  }
+}
+
+// What the authorization was given for. The announced access level is the tool's wording, not part of the scope.
+function scopeOf(request: ResolvedPermissionRequest): string {
+  return JSON.stringify([request.resources, request.protection, request.access?.required, request.access?.whyCritical]);
+}
+
+function commonStructuralWorkspace(resources: ResolvedPermissionRequest['resources']): StructuralWorkspace | undefined {
   if (resources.length === 0) {
     return undefined;
   }
@@ -616,7 +813,7 @@ function formatDetail(detail: string): string {
   ].join('\n');
 }
 
-function cancelledWhileWaiting(request: PermissionRequest): PermissionError {
+function cancelledWhileWaiting(request: Pick<PermissionRequest, 'action' | 'resources'>): PermissionError {
   return new PermissionError(
     'no_decision',
     'cancelled_while_waiting',

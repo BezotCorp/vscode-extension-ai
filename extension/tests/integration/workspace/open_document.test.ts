@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,16 +6,21 @@ vi.mock('vscode', async () => (await import('../../support/fake_vscode')).fakeVs
 
 import { findDirtyDocuments, findOpenDocument } from '../../../src/workspace/open_document';
 import { FakeUri, fakeVscode, openFolder } from '../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../support/test_environment';
 
 let base: string;
 
 function document(target: string, isDirty: boolean, scheme = 'file') {
-  return { uri: new FakeUri(scheme, '', target), isDirty, getText: () => '' };
+  return {
+    uri: scheme === 'file' ? FakeUri.file(target) : new FakeUri(scheme, '', target),
+    isDirty,
+    getText: () => '',
+  };
 }
 
 describe('open documents', () => {
   beforeEach(async () => {
-    base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-docs-')));
+    base = await prepareTestEnvironment('filesystem', 'open-documents');
     openFolder(base);
   });
 
@@ -39,8 +43,7 @@ describe('open documents', () => {
       expect(findOpenDocument(FakeUri.file(path.join(base, 'a.ts')) as never)).toBeUndefined();
     });
 
-    it('recognizes the same file through a symbolic link', async () => {
-      await fs.writeFile(path.join(base, 'real.ts'), 'x');
+    it.skipIf(process.platform === 'win32')('recognizes the same file through a symbolic link', async () => {
       await fs.symlink(path.join(base, 'real.ts'), path.join(base, 'link.ts'));
 
       const open = document(path.join(base, 'real.ts'), false);
@@ -49,6 +52,19 @@ describe('open documents', () => {
 
       expect(findOpenDocument(FakeUri.file(path.join(base, 'link.ts')) as never)).toBe(open);
     });
+  });
+
+  it('recognizes the same document after the human creates a directory alias', async () => {
+    const alias = path.join(base, 'alias');
+
+    await fs.symlink(path.join(base, 'dir'), alias, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const humanOpenDocument = document(path.join(base, 'dir', 'a.ts'), true);
+
+    fakeVscode.workspace.textDocuments = [humanOpenDocument];
+
+    expect(findOpenDocument(FakeUri.file(path.join(alias, 'a.ts')) as never)).toBe(humanOpenDocument);
+    expect(findDirtyDocuments(FakeUri.file(alias) as never)).toEqual([humanOpenDocument]);
   });
 
   describe('findDirtyDocuments', () => {
@@ -61,8 +77,6 @@ describe('open documents', () => {
     });
 
     it('finds the documents with unsaved changes below a folder, and only those', async () => {
-      await fs.mkdir(path.join(base, 'dir'));
-
       const inside = document(path.join(base, 'dir', 'a.ts'), true);
 
       fakeVscode.workspace.textDocuments = [

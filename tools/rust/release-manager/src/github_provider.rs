@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,10 @@ impl GitHubProvider {
     }
 
     pub(crate) fn head_files(&self, revision: &str) -> Result<Vec<PathBuf>> {
+        Ok(self.tree_entries(revision)?.into_keys().collect())
+    }
+
+    fn tree_entries(&self, revision: &str) -> Result<BTreeMap<PathBuf, (String, String)>> {
         let commit = self.json(&format!("/commits/{}", encode_component(revision),))?;
 
         let tree = commit
@@ -99,12 +104,26 @@ impl GitHubProvider {
             .and_then(Value::as_array)
             .ok_or_else(|| invalid("GitHub tree response has no tree"))?;
 
-        Ok(entries
-            .iter()
-            .filter(|entry| entry.get("type").and_then(Value::as_str) == Some("blob"))
-            .filter_map(|entry| entry.get("path").and_then(Value::as_str))
-            .map(PathBuf::from)
-            .collect())
+        let mut files = BTreeMap::new();
+
+        for entry in entries {
+            if entry.get("type").and_then(Value::as_str) != Some("blob") {
+                continue;
+            }
+
+            let field = |key| {
+                entry
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| invalid(format!("Missing GitHub tree entry field {key}")))
+            };
+            files.insert(
+                PathBuf::from(field("path")?),
+                (field("sha")?.to_owned(), field("mode")?.to_owned()),
+            );
+        }
+
+        Ok(files)
     }
 
     pub(crate) fn history_revisions(&self, revision: &str) -> Result<Vec<String>> {
@@ -151,13 +170,14 @@ impl GitHubProvider {
         let mut page = 1usize;
 
         let mut base_revision = None;
-        let mut target_revision = None;
+        let target_revision = self.resolve_revision(target)?;
+        let base = self.resolve_revision(base)?;
 
         loop {
             let document = self.json(&format!(
                 "/compare/{}...{}?per_page=100&page={page}",
-                encode_component(normalize_revision(base),),
-                encode_component(normalize_revision(target),),
+                encode_component(&base),
+                encode_component(&target_revision),
             ))?;
 
             if page == 1 {
@@ -182,14 +202,11 @@ impl GitHubProvider {
                         .to_owned(),
                 );
 
-                target_revision = Some(
-                    document
-                        .get("head_commit")
-                        .and_then(|value| value.get("sha"))
-                        .and_then(Value::as_str)
-                        .ok_or_else(|| invalid("GitHub comparison has no target SHA"))?
-                        .to_owned(),
-                );
+                if base_revision.as_deref() != Some(base.as_str()) {
+                    return Err(
+                        invalid("GitHub comparison returned an unexpected merge base").into(),
+                    );
+                }
             }
 
             let commits = document
@@ -215,9 +232,6 @@ impl GitHubProvider {
 
         let base_revision =
             base_revision.ok_or_else(|| invalid("GitHub comparison did not resolve base"))?;
-
-        let target_revision =
-            target_revision.ok_or_else(|| invalid("GitHub comparison did not resolve target"))?;
 
         // GitHub fournit les commits du plus ancien
         // au plus récent.
@@ -279,7 +293,22 @@ impl GitHubProvider {
         let (subject, body) = split_message(message);
 
         let changes = if parents.len() > 1 {
-            Vec::new()
+            let merged = self.tree_entries(&sha)?;
+            let trees = parents
+                .iter()
+                .map(|parent| self.tree_entries(parent))
+                .collect::<Result<Vec<_>>>()?;
+            let mut candidates: BTreeSet<_> = merged.keys().cloned().collect();
+
+            for tree in &trees {
+                candidates.extend(tree.keys().cloned());
+            }
+
+            candidates
+                .into_iter()
+                .filter(|path| trees.iter().all(|tree| tree.get(path) != merged.get(path)))
+                .map(FileChange::Changed)
+                .collect()
         } else {
             self.commit_changes(&sha, &first)?
         };

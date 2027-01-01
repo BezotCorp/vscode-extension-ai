@@ -9,6 +9,7 @@ import { RepositoryGuidanceCache } from '../../../src/context/repository_guidanc
 import { RepositoryGuidanceService } from '../../../src/context/repository_guidance_service';
 import type { RepositoryInstructionAnalyzer } from '../../../src/context/repository_instruction_analyzer';
 import { openFolder } from '../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../support/test_environment';
 
 let root: string;
 let storage: string;
@@ -26,6 +27,26 @@ describe('RepositoryGuidanceService', () => {
     await fs.rm(storage, { recursive: true, force: true });
   });
 
+  it.skipIf(process.platform === 'win32').each(['../outside/notes.md', '.ssh/notes.md'])(
+    'does not read AGENTS.md through a link to %s',
+    async (target) => {
+      const environment = await prepareTestEnvironment('context', 'linked-instructions');
+
+      try {
+        const folder = path.join(environment, 'ws');
+
+        await fs.symlink(target, path.join(folder, 'AGENTS.md'));
+        openFolder(folder);
+
+        const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage)).collect();
+
+        expect(context).toEqual({ root: folder });
+      } finally {
+        await fs.rm(environment, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('does not invent instructions when AGENTS.md is absent', async () => {
     const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage)).collect();
 
@@ -41,7 +62,6 @@ describe('RepositoryGuidanceService', () => {
     const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage)).collect();
 
     expect(context?.instructions).toMatchObject({
-      source: 'AGENTS.md',
       state: 'raw',
       analysisUnavailable: false,
       content: 'Commits must use feat:, fix: or chore:.\nDo not edit generated files.\n',
@@ -58,7 +78,6 @@ describe('RepositoryGuidanceService', () => {
 
     expect(analyzer.analyze).toHaveBeenCalledTimes(1);
     expect(context?.instructions).toMatchObject({
-      source: 'AGENTS.md',
       state: 'analyzed',
       instructions: [],
     });
@@ -73,7 +92,6 @@ describe('RepositoryGuidanceService', () => {
 
     expect(analyzer.analyze).toHaveBeenCalledTimes(1);
     expect(context?.instructions).toMatchObject({
-      source: 'AGENTS.md',
       state: 'analyzed',
       instructions: [],
     });
@@ -88,11 +106,9 @@ describe('RepositoryGuidanceService', () => {
 
     expect(analyzer.analyze).toHaveBeenCalledTimes(1);
     expect(context?.instructions).toMatchObject({
-      source: 'AGENTS.md',
       state: 'analyzed',
       instructions: [
         {
-          source: 'AGENTS.md',
           instruction: 'Commit messages must use feat:, fix: or chore:.',
         },
       ],
@@ -187,7 +203,6 @@ describe('RepositoryGuidanceService', () => {
     const context = await new RepositoryGuidanceService(new RepositoryGuidanceCache(storage), analyzer).collect();
 
     expect(context?.instructions).toMatchObject({
-      source: 'AGENTS.md',
       state: 'raw',
       analysisUnavailable: true,
       content: 'Never edit generated files.',
@@ -195,9 +210,7 @@ describe('RepositoryGuidanceService', () => {
   });
 });
 
-function makeAnalyzerWithInstructions(
-  instructions: { source: 'AGENTS.md'; instruction: string }[],
-): RepositoryInstructionAnalyzer & {
+function makeAnalyzerWithInstructions(instructions: { instruction: string }[]): RepositoryInstructionAnalyzer & {
   analyze: ReturnType<typeof vi.fn>;
 } {
   return {
@@ -219,7 +232,6 @@ function makeAnalyzer(
     analyze: vi.fn(async () => ({
       instructions: [
         {
-          source: 'AGENTS.md' as const,
           instruction: 'Commit messages must use feat:, fix: or chore:.',
         },
       ],

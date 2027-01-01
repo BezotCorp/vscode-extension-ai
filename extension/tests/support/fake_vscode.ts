@@ -14,11 +14,27 @@ export class FakeUri {
 
   // Like VS Code: `path` always uses "/" and starts with one, `fsPath` is written the way the system writes paths.
   get fsPath(): string {
-    return /^\/[a-zA-Z]:/.test(this.path) ? path.win32.normalize(this.path.slice(1)) : this.path;
+    if (this.scheme === 'file' && this.authority) {
+      return path.normalize(`//${this.authority}${this.path}`);
+    }
+
+    if (/^\/[a-zA-Z]:/.test(this.path)) {
+      return path.win32.normalize(this.path.slice(1));
+    }
+
+    return this.path;
   }
 
   static file(target: string): FakeUri {
     const slashed = target.replace(/\\/g, '/');
+
+    if (process.platform === 'win32' && slashed.startsWith('//')) {
+      const separator = slashed.indexOf('/', 2);
+
+      if (separator !== -1) {
+        return new FakeUri('file', slashed.slice(2, separator), slashed.slice(separator));
+      }
+    }
 
     return new FakeUri('file', '', slashed.startsWith('/') ? slashed : `/${slashed}`);
   }
@@ -62,9 +78,11 @@ const nodeFs = {
   readFile: async (uri: FakeUri) => new Uint8Array(await fs.readFile(uri.fsPath)),
   writeFile: async (uri: FakeUri, content: Uint8Array) => fs.writeFile(uri.fsPath, content),
   stat: async (uri: FakeUri) => {
-    const stats = await fs.stat(uri.fsPath);
+    const link = await fs.lstat(uri.fsPath);
+    const stats = link.isSymbolicLink() ? await fs.stat(uri.fsPath) : link;
+    const type = typeOf(stats) | (link.isSymbolicLink() ? FileType.SymbolicLink : 0);
 
-    return { type: typeOf(stats), size: stats.size, ctime: stats.ctimeMs, mtime: stats.mtimeMs };
+    return { type, size: stats.size, ctime: stats.ctimeMs, mtime: stats.mtimeMs };
   },
   createDirectory: async (uri: FakeUri) => {
     await fs.mkdir(uri.fsPath, { recursive: true });

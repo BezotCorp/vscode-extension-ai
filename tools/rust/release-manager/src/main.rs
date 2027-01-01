@@ -9,6 +9,7 @@ mod git_repository;
 mod github_provider;
 mod local_git_repository;
 mod manifest;
+mod prepared_file;
 mod preparer;
 mod release_plan;
 mod release_unit;

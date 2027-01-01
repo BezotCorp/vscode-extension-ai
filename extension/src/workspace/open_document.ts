@@ -7,7 +7,9 @@ export function findOpenDocument(uri: vscode.Uri): vscode.TextDocument | undefin
   const target = realPathOrFallback(uri.fsPath, 'original');
 
   return vscode.workspace.textDocuments.find(
-    (document) => document.uri.scheme === 'file' && realPathOrFallback(document.uri.fsPath, 'original') === target,
+    (document) =>
+      document.uri.scheme === 'file' &&
+      path.relative(target, realPathOrFallback(document.uri.fsPath, 'original')) === '',
   );
 }
 

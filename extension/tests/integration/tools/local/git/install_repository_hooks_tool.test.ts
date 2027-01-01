@@ -7,14 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('vscode', async () => (await import('../../../../support/fake_vscode')).fakeVscode);
 
 import { InstallRepositoryHooksTool } from '../../../../../src/tools/local/git/install_repository_hooks_tool';
-import type { ToolAccessGuard } from '../../../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../../../src/tools/security_service';
 import { openFolder } from '../../../../support/fake_vscode';
 
 const guard = {
-  authorize: vi.fn(async (..._args: unknown[]) => undefined),
+  assertAvailable: vi.fn(),
+  authorize: vi.fn(async (..._args: unknown[]) => ({ revalidate: async () => undefined })),
 };
 
-const asGuard = () => guard as unknown as ToolAccessGuard;
+const asGuard = () => guard as unknown as SecurityService;
 
 let base: string;
 let repo: string;
@@ -90,6 +91,7 @@ printf 'installed\\n'
         path: repo,
         isDirectory: true,
       },
+      { path: path.join(repo, '.githooks', 'install'), isDirectory: false },
     ]);
   });
 

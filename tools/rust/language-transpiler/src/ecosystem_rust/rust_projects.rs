@@ -190,6 +190,20 @@ impl RustProjects {
         })
     }
 
+    pub(crate) fn publish_as(
+        &mut self,
+        source: &Path,
+        name: Option<&str>,
+        publish: Option<bool>,
+    ) -> Result<(), Box<dyn Error>> {
+        self.projects
+            .get_mut(source)
+            .ok_or_else(|| format!("Rust project has not been analysed: {}", source.display()))?
+            .publish_as(name, publish);
+
+        Ok(())
+    }
+
     pub(crate) fn dependency_graph(&self) -> Result<RustDependencyGraph, Box<dyn Error>> {
         let dependencies = self
             .projects

@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -7,6 +6,7 @@ vi.mock('vscode', async () => (await import('../../support/fake_vscode')).fakeVs
 
 import { getWorkspaceRoot, getWorkspaceRoots, resolvePath } from '../../../src/workspace/resolve_path';
 import { FakeUri, fakeVscode, openFolder } from '../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../support/test_environment';
 
 let base: string;
 let first: string;
@@ -23,11 +23,9 @@ function openFolders(...folders: string[]): void {
 
 describe('resolvePath', () => {
   beforeEach(async () => {
-    base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-resolve-')));
+    base = await prepareTestEnvironment('filesystem', 'resolve-path');
     first = path.join(base, 'first');
     second = path.join(base, 'second');
-    await fs.mkdir(first);
-    await fs.mkdir(second);
   });
 
   afterEach(async () => {
@@ -83,8 +81,7 @@ describe('resolvePath', () => {
 
   it('follows a symbolic link, so a link out of the folder is not inside the window', async () => {
     openFolders(first);
-    await fs.writeFile(path.join(second, 'secret.txt'), 'x');
-    await fs.symlink(second, path.join(first, 'link'));
+    await fs.symlink(second, path.join(first, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
 
     const resolved = await resolvePath('link/secret.txt');
 
@@ -94,7 +91,7 @@ describe('resolvePath', () => {
 
   it('resolves a path that does not exist yet from its closest existing parent', async () => {
     openFolders(first);
-    await fs.symlink(second, path.join(first, 'link'));
+    await fs.symlink(second, path.join(first, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
 
     expect((await resolvePath('link/new/dir/file.txt')).uri.fsPath).toBe(path.join(second, 'new', 'dir', 'file.txt'));
   });
@@ -110,7 +107,6 @@ describe('resolvePath', () => {
 
   it('chooses the folder where the relative path exists when several are open', async () => {
     openFolders(first, second);
-    await fs.writeFile(path.join(second, 'only-here.txt'), 'x');
 
     expect((await resolvePath('only-here.txt')).uri.fsPath).toBe(path.join(second, 'only-here.txt'));
   });
@@ -150,7 +146,6 @@ describe('resolvePath', () => {
 
   it('reports the structural workspace around a path that is outside the window', async () => {
     openFolders(path.join(base, 'elsewhere'));
-    await fs.mkdir(path.join(base, 'elsewhere'));
     await fs.writeFile(path.join(base, 'pnpm-workspace.yaml'), 'packages: []');
 
     const resolved = await resolvePath(path.join(second, 'a.ts'));

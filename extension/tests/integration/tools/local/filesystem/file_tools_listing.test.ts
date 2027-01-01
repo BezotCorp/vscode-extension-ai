@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,55 +12,54 @@ import { ListFilesTool } from '../../../../../src/tools/local/filesystem/list_fi
 import { ReadFileTool } from '../../../../../src/tools/local/filesystem/read_file_tool';
 import { MAX_MATCHES } from '../../../../../src/tools/local/filesystem/search_text_limits';
 import { SearchTextTool } from '../../../../../src/tools/local/filesystem/search_text_tool';
-import type { ToolAccessGuard } from '../../../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../../../src/tools/security_service';
 import { FakeUri, fakeVscode, openFolder } from '../../../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../../../support/test_environment';
 
 const guard = {
   assertReadable: vi.fn(async (..._args: unknown[]) => undefined),
   assertPath: vi.fn(async (..._args: unknown[]) => undefined),
 };
 
-let base: string;
+let base: string | undefined;
 let folder: string;
 
-const list = () => new ListFilesTool(guard as unknown as ToolAccessGuard);
+const list = () => new ListFilesTool(guard as unknown as SecurityService);
 const search = () =>
   new SearchTextTool(
-    guard as unknown as ToolAccessGuard,
-    new ReadFileTool(guard as unknown as ToolAccessGuard, new FileVersionTracker()),
+    guard as unknown as SecurityService,
+    new ReadFileTool(guard as unknown as SecurityService, new FileVersionTracker()),
   );
-const write = async (relative: string, content: string | Buffer) => {
-  await fs.mkdir(path.dirname(path.join(folder, relative)), { recursive: true });
-  await fs.writeFile(path.join(folder, relative), content);
-};
+
+async function prepareScenario(scenario: string): Promise<void> {
+  base = await prepareTestEnvironment('filesystem', 'listing', scenario);
+  folder = path.join(base, 'ws');
+  openFolder(folder);
+}
 
 describe('file tools that look around', () => {
-  beforeEach(async () => {
-    base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-listing-')));
-    folder = path.join(base, 'ws');
-    await fs.mkdir(folder);
-    openFolder(folder);
+  beforeEach(() => {
     guard.assertReadable.mockReset();
     guard.assertPath.mockReset();
   });
 
   afterEach(async () => {
-    await fs.rm(base, { recursive: true, force: true });
+    if (base !== undefined) {
+      await fs.rm(base, { recursive: true, force: true });
+      base = undefined;
+    }
   });
 
   describe('list_files', () => {
     it('needs one explicit scope', async () => {
+      await prepareScenario('empty');
       for (const input of [{}, { all: true, paths: ['src'] }, { all: false }, { all: 'yes' }, { paths: [' '] }]) {
         expect(await list().execute(input)).toMatchObject({ reason: 'invalid_arguments', executed: false });
       }
     });
 
     it('lists folders first, then files, sorted, indented by depth', async () => {
-      await write('src/b.ts', '');
-      await write('src/a.ts', '');
-      await write('src/lib/c.ts', '');
-      await write('readme.md', '');
-
+      await prepareScenario('sorted-tree');
       const result = await list().execute({ paths: ['.'] });
 
       expect(result.content).toBe(
@@ -71,8 +69,7 @@ describe('file tools that look around', () => {
     });
 
     it('lists the whole window under the name of its folder', async () => {
-      await write('a.txt', '');
-
+      await prepareScenario('single-file');
       const result = await list().execute({ all: true });
 
       expect(result.content).toBe(`${path.basename(folder)}/\n  a.txt`);
@@ -80,9 +77,7 @@ describe('file tools that look around', () => {
     });
 
     it('omits generated folders unless asked, and says which', async () => {
-      await write('node_modules/x/index.js', '');
-      await write('src/a.ts', '');
-
+      await prepareScenario('ignored-tree');
       const normal = await list().execute({ paths: ['.'] });
       const everything = await list().execute({ paths: ['.'], includeIgnored: true });
 
@@ -93,8 +88,12 @@ describe('file tools that look around', () => {
     });
 
     it('does not walk into a symbolic link to a folder', async () => {
-      await write('real/inner.txt', '');
-      await fs.symlink(path.join(folder, 'real'), path.join(folder, 'link'));
+      await prepareScenario('directory-alias');
+      await fs.symlink(
+        path.join(folder, 'real'),
+        path.join(folder, 'link'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
 
       const content = (await list().execute({ paths: ['.'] })).content ?? '';
 
@@ -103,45 +102,39 @@ describe('file tools that look around', () => {
     });
 
     it('lists each requested folder once and keeps its label', async () => {
-      await write('a/x.txt', '');
-      await write('b/y.txt', '');
-
+      await prepareScenario('two-folders');
       const result = await list().execute({ paths: ['a/', 'b', 'a/'] });
 
       expect(result.content).toBe('a/\n  x.txt\n\nb/\n  y.txt');
     });
 
     it('reports an empty folder', async () => {
-      await fs.mkdir(path.join(folder, 'empty'));
-
+      await prepareScenario('empty-folder');
       expect((await list().execute({ paths: ['empty'] })).content).toBe('empty/');
     });
 
     it('stops at the entry limit and says so', async () => {
-      await fs.mkdir(path.join(folder, 'many'));
-      await Promise.all(Array.from({ length: MAX_ENTRIES + 5 }, (_, index) => write(`many/f${index}.txt`, '')));
-
+      await prepareScenario('entry-limit');
       const result = await list().execute({ paths: ['many'] });
 
       expect(result.details).toMatchObject({ entries: MAX_ENTRIES, truncated: true });
     });
 
     it('tells a missing folder from a file', async () => {
-      await write('a.txt', '');
-
+      await prepareScenario('single-file');
       expect(await list().execute({ paths: ['missing'] })).toMatchObject({ reason: 'not_found', retryable: true });
       expect(await list().execute({ paths: ['a.txt'] })).toMatchObject({ reason: 'not_a_directory' });
     });
 
     it('has nothing to list when no folder is open', async () => {
+      await prepareScenario('empty');
       fakeVscode.workspace.workspaceFolders = undefined;
 
       expect(await list().execute({ all: true })).toMatchObject({ reason: 'no_current_window' });
     });
 
     it('asks the guard for every folder it lists', async () => {
-      await write('a/x.txt', '');
-
+      await prepareScenario('folder-access');
       await list().execute({ paths: ['a'] });
 
       expect(guard.assertReadable).toHaveBeenCalledTimes(1);
@@ -149,6 +142,7 @@ describe('file tools that look around', () => {
     });
 
     it('is cancelled before it lists anything when the request was cancelled', async () => {
+      await prepareScenario('empty');
       const controller = new AbortController();
 
       controller.abort();
@@ -162,13 +156,12 @@ describe('file tools that look around', () => {
 
   describe('search_text', () => {
     it('needs a query', async () => {
+      await prepareScenario('empty');
       expect(await search().execute({ query: ' ' })).toMatchObject({ reason: 'invalid_arguments' });
     });
 
     it('finds matching lines without regard to case, with file and line number', async () => {
-      await write('src/a.ts', 'first\n   The NEEDLE is here   \nlast');
-      await write('src/b.ts', 'nothing');
-
+      await prepareScenario('matching-lines');
       const result = await search().execute({ query: 'needle' });
 
       expect(result.content).toBe('src/a.ts:2: The NEEDLE is here');
@@ -176,21 +169,17 @@ describe('file tools that look around', () => {
     });
 
     it('reports when nothing matches', async () => {
-      await write('a.txt', 'x');
-
+      await prepareScenario('no-match');
       expect((await search().execute({ query: 'zzz' })).content).toBe('No matches found.');
     });
 
     it('restricts the files with a glob', async () => {
-      await write('src/a.ts', 'needle');
-      await write('docs/a.md', 'needle');
-
+      await prepareScenario('glob-files');
       expect((await search().execute({ query: 'needle', glob: 'src/**/*.ts' })).content).toBe('src/a.ts:1: needle');
     });
 
     it('skips generated folders unless asked', async () => {
-      await write('node_modules/x.js', 'needle');
-
+      await prepareScenario('ignored-file');
       expect((await search().execute({ query: 'needle' })).content).toBe('No matches found.');
       expect((await search().execute({ query: 'needle', includeIgnored: true })).content).toContain(
         'node_modules/x.js:1',
@@ -198,8 +187,7 @@ describe('file tools that look around', () => {
     });
 
     it('skips a binary file and counts it', async () => {
-      await write('bin.dat', Buffer.from([0x6e, 0x65, 0x65, 0x64, 0x6c, 0x65, 0x00, 0x01]));
-
+      await prepareScenario('binary-file');
       const result = await search().execute({ query: 'needle' });
 
       expect(result.content).toBe('No matches found.');
@@ -207,7 +195,7 @@ describe('file tools that look around', () => {
     });
 
     it('searches the unsaved content of an open editor', async () => {
-      await write('a.ts', 'saved text');
+      await prepareScenario('editor-buffer');
       fakeVscode.workspace.textDocuments = [
         { uri: FakeUri.file(path.join(folder, 'a.ts')), isDirty: true, getText: () => 'edited needle text' },
       ];
@@ -219,8 +207,7 @@ describe('file tools that look around', () => {
     });
 
     it('stops at the match limit and says so', async () => {
-      await write('a.txt', Array.from({ length: MAX_MATCHES + 10 }, () => 'needle').join('\n'));
-
+      await prepareScenario('match-limit');
       const result = await search().execute({ query: 'needle' });
 
       expect(result.content?.split('\n')).toHaveLength(MAX_MATCHES);
@@ -228,10 +215,9 @@ describe('file tools that look around', () => {
     });
 
     it('tells the model which files the user refused to let it read, and goes on with the others', async () => {
-      await write('secret.txt', 'needle');
-      await write('open.txt', 'needle');
+      await prepareScenario('partial-refusal');
       guard.assertReadable.mockImplementation(async (_tool, resolved) => {
-        if (String((resolved as { uri: { fsPath: string } }).uri.fsPath).endsWith('secret.txt')) {
+        if (String(resolved).endsWith('secret.txt')) {
           throw new PermissionError('user_refused', 'user_refused', 'no');
         }
       });
@@ -245,15 +231,14 @@ describe('file tools that look around', () => {
     });
 
     it('lets any other refusal stop the search', async () => {
-      await write('a.txt', 'needle');
+      await prepareScenario('needle-file');
       guard.assertReadable.mockRejectedValue(new PermissionError('policy', 'read_only_mode', 'no'));
 
       await expect(search().execute({ query: 'needle' })).rejects.toMatchObject({ reason: 'read_only_mode' });
     });
 
     it('is cancelled without reporting an incomplete result', async () => {
-      await write('a.txt', 'needle');
-
+      await prepareScenario('needle-file');
       const controller = new AbortController();
 
       controller.abort();
@@ -265,13 +250,13 @@ describe('file tools that look around', () => {
     });
 
     it('does not remember anything as seen by the model', async () => {
+      await prepareScenario('needle-file');
       const versions = new FileVersionTracker();
       const tool = new SearchTextTool(
-        guard as unknown as ToolAccessGuard,
-        new ReadFileTool(guard as unknown as ToolAccessGuard, versions),
+        guard as unknown as SecurityService,
+        new ReadFileTool(guard as unknown as SecurityService, versions),
       );
 
-      await write('a.txt', 'needle');
       await tool.execute({ query: 'needle' });
 
       expect(versions.takeObservations()).toEqual([]);

@@ -28,7 +28,9 @@ impl<'a> CargoPackageJson<'a> {
     }
 
     pub(crate) fn package_name(package: &CargoPackage) -> String {
-        package.name().to_ascii_lowercase()
+        package
+            .published_name()
+            .map_or_else(|| package.name().to_ascii_lowercase(), str::to_owned)
     }
 
     pub(crate) fn is_private(package: &CargoPackage) -> bool {

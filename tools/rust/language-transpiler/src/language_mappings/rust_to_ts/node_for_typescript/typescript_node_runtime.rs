@@ -157,7 +157,7 @@ export class NodeTcpListener {
     RustResult<NodeWebSocketMessage | null, Error>
   > {
     try {
-      const frame = await this.transport.readFrame();
+      const frame = await this.transport.readMessage();
 
       if (frame === null) {
         return ok(null);
@@ -191,21 +191,20 @@ export class NodeTcpListener {
   ): Promise<RustResult<null, Error>> {
     try {
       if ("Text" in message) {
-        await this.transport.writeFrame(0x1, Buffer.from(message.Text, "utf8"));
+        await this.transport.writeMessage(0x1, Buffer.from(message.Text, "utf8"));
       } else if ("Binary" in message) {
-        await this.transport.writeFrame(0x2, Buffer.from(message.Binary));
+        await this.transport.writeMessage(0x2, Buffer.from(message.Binary));
       } else if ("Ping" in message) {
-        await this.transport.writeFrame(0x9, Buffer.from(message.Ping));
+        await this.transport.writeMessage(0x9, Buffer.from(message.Ping));
       } else if ("Pong" in message) {
-        await this.transport.writeFrame(0xa, Buffer.from(message.Pong));
+        await this.transport.writeMessage(0xa, Buffer.from(message.Pong));
       } else if ("Close" in message) {
-        await this.transport.writeFrame(
+        await this.transport.writeMessage(
           0x8,
           message.Close === null
             ? Buffer.alloc(0)
             : Buffer.from(message.Close),
         );
-        this.transport.end();
       } else {
         return err(
           new Error(
@@ -223,7 +222,13 @@ export class NodeTcpListener {
   public async close(
     _frame: unknown = null,
   ): Promise<RustResult<null, Error>> {
-    return await this.send({ Close: null });
+    try {
+      await this.transport.close(Buffer.alloc(0));
+
+      return ok(null);
+    } catch (error) {
+      return err(error);
+    }
   }
 }
 
@@ -247,7 +252,7 @@ export class NodeTcpListener {
 
 "#,
             WebSocketHandshake::CONTENT,
-            r#"export async function acceptWebSocketWithConfig(
+            r#"async function upgradeWebSocket(
   socket: Socket,
   config: NodeWebSocketConfig,
 ): Promise<RustResult<NodeWebSocketStream, Error>> {
@@ -256,8 +261,21 @@ export class NodeTcpListener {
 
     return ok(new NodeWebSocketStream(socket, config, reader));
   } catch (error) {
+    socket.destroy();
+
     return err(error);
   }
+}
+
+/* A handshake abandoned by a timeout closes its socket. */
+export function acceptWebSocketWithConfig(
+  socket: Socket,
+  config: NodeWebSocketConfig,
+): Promise<RustResult<NodeWebSocketStream, Error>> {
+  return cancellableOperation(
+    upgradeWebSocket(socket, config),
+    () => socket.destroy(),
+  );
 }
 "#,
         ]

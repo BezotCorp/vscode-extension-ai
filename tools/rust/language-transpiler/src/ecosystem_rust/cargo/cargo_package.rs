@@ -12,6 +12,7 @@ use crate::ecosystem_rust::{CargoPackageKind, CargoTarget};
 #[derive(Clone)]
 pub(crate) struct CargoPackage {
     name: String,
+    published_name: Option<String>,
     version: String,
     publish_registries: Option<Vec<String>>,
     kind: CargoPackageKind,
@@ -198,6 +199,7 @@ impl CargoPackage {
 
         Ok(Self {
             name,
+            published_name: None,
             version,
             publish_registries,
             kind,
@@ -210,6 +212,24 @@ impl CargoPackage {
 
     pub(crate) fn name(&self) -> &str {
         &self.name
+    }
+
+    pub(crate) fn published_name(&self) -> Option<&str> {
+        self.published_name.as_deref()
+    }
+
+    /*
+     * The configuration may name the generated package and keep it private. It
+     * never makes publishable a package Cargo keeps private.
+     */
+    pub(crate) fn publish_as(&mut self, name: Option<&str>, publish: Option<bool>) {
+        if let Some(name) = name {
+            self.published_name = Some(name.to_owned());
+        }
+
+        if publish == Some(false) {
+            self.publish_registries = Some(Vec::new());
+        }
     }
 
     pub(crate) fn version(&self) -> &str {

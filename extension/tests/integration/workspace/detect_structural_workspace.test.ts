@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,6 +7,7 @@ vi.mock('vscode', async () => (await import('../../support/fake_vscode')).fakeVs
 import { detectStructuralWorkspace } from '../../../src/workspace/detect_structural_workspace';
 import { MAX_MANIFEST_BYTES } from '../../../src/workspace/structural_workspace_limits';
 import { FakeUri } from '../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../support/test_environment';
 
 let base: string;
 
@@ -16,8 +16,7 @@ const detect = (target: string[], root: string[]) => detectStructuralWorkspace(u
 
 describe('detectStructuralWorkspace', () => {
   beforeEach(async () => {
-    base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-structure-')));
-    await fs.mkdir(path.join(base, 'packages', 'app'), { recursive: true });
+    base = await prepareTestEnvironment('filesystem', 'structural-workspace');
   });
 
   afterEach(async () => {
@@ -101,7 +100,6 @@ describe('detectStructuralWorkspace', () => {
   });
 
   it('does not report a workspace that does not hold the target', async () => {
-    await fs.mkdir(path.join(base, 'packages', 'other'));
     await fs.writeFile(path.join(base, 'packages', 'app', 'pnpm-workspace.yaml'), 'packages: []');
 
     expect(await detect(['packages', 'other', 'a.ts'], ['packages', 'app'])).toBeUndefined();

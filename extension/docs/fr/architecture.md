@@ -177,6 +177,8 @@ Les outils MCP participent indépendamment au système de permissions des outils
 
 Les permissions des outils et celles des ressources du système de fichiers sont distinctes.
 
+Les outils dépendent de `SecurityService` ; son implémentation locale `ToolAccessGuard` résout et classe indépendamment les chemins sélectionnés d'après la fenêtre VS Code courante. Une demande contient une opération et des cibles, jamais une frontière ni un niveau d'accès requis imposé par l'appelant. Cargo metadata est autorisé avant son exécution ; la validation et les tests peuvent utiliser leurs dépendances techniques sans autoriser chacune séparément. Le formatage natif autorise également le périmètre du paquet sélectionné. Ce service n'isole pas les scripts contrôlés par les projets.
+
 ### Politiques des outils
 
 La politique d'un outil prend l'une des valeurs :

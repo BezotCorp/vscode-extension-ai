@@ -1,12 +1,10 @@
 import * as vscode from 'vscode';
 
-import { contentEffect, removalEffect } from '../../../permissions';
 import { findDirtyDocuments, resolvePath, resourcePath } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import type { SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { ACCESS_PARAMETER } from '../../access_parameter';
 import { readAccessArg, readStringArg } from '../../tool_input';
 import { toolSuccess } from '../../tool_result';
-import { findProtectedTreeEntry } from './protected_tree_entry';
 import { unsavedChangesFailure } from './unsaved_changes_failure';
 
 export class MoveFileTool implements Tool {
@@ -33,7 +31,7 @@ export class MoveFileTool implements Tool {
     required: ['from', 'to'],
   };
 
-  constructor(private readonly accessGuard: ToolAccessGuard) {}
+  constructor(private readonly accessGuard: SecurityService) {}
 
   async execute(input: unknown, context?: ToolExecutionContext): Promise<ToolExecutionResult> {
     const [source, destination] = await Promise.all([
@@ -51,24 +49,11 @@ export class MoveFileTool implements Tool {
       return unsavedChangesFailure(this.id, resource);
     }
 
-    const protectedEntry =
-      isDirectory && !this.accessGuard.isProtected(sourcePath) && !this.accessGuard.isProtected(destinationPath)
-        ? await findProtectedTreeEntry(
-            source.uri,
-            (path) => this.accessGuard.isProtected(path),
-            context?.signal,
-            destination.uri,
-          )
-        : undefined;
-
-    await this.accessGuard.assertMove(this, source, destination, isDirectory, {
-      effects: [removalEffect(sourcePath), contentEffect(destinationPath)],
-      protectedDescendant: protectedEntry
-        ? resourcePath(protectedEntry.destination ?? protectedEntry.source)
-        : undefined,
+    await this.accessGuard.assertMove(this, sourcePath, destinationPath, isDirectory, {
       access: readAccessArg(input),
       signal: context?.signal,
     });
+
     await vscode.workspace.fs.rename(source.uri, destination.uri, {
       overwrite: false,
     });

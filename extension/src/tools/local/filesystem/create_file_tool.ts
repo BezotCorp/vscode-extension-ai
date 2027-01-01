@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 
-import { contentEffect } from '../../../permissions';
 import { resolvePath, resourcePath, sha256Hex } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import type { SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { ACCESS_PARAMETER } from '../../access_parameter';
 import { describeContent, readAccessArg, readStringArg } from '../../tool_input';
 import { toolFailure, toolSuccess } from '../../tool_result';
@@ -36,7 +35,7 @@ export class CreateFileTool implements Tool {
   };
 
   constructor(
-    private readonly accessGuard: ToolAccessGuard,
+    private readonly accessGuard: SecurityService,
     private readonly versions: FileVersionTracker,
   ) {}
 
@@ -55,9 +54,8 @@ export class CreateFileTool implements Tool {
     const resolved = await resolvePath(readStringArg(input, 'path') ?? '');
     const resource = resourcePath(resolved.uri);
 
-    await this.accessGuard.assertPath(this, 'create', resolved, false, {
+    const authorization = await this.accessGuard.assertPath(this, 'create', resource, false, {
       detail: describeContent(content),
-      effects: [contentEffect(resource)],
       access: readAccessArg(input),
       signal: context?.signal,
     });
@@ -68,6 +66,7 @@ export class CreateFileTool implements Tool {
       fragment: '',
     });
 
+    await authorization.revalidate();
     await vscode.workspace.fs.createDirectory(parent);
 
     const bytes = new TextEncoder().encode(content);

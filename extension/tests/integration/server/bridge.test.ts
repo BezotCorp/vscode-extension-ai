@@ -1,6 +1,10 @@
+import * as fs from 'node:fs/promises';
 import * as http from 'node:http';
 import * as net from 'node:net';
+import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { prepareTestEnvironment } from '../../support/test_environment';
 
 const host = vi.hoisted(() => ({
   editor: undefined as unknown,
@@ -112,6 +116,21 @@ describe('the bridge server', () => {
     }
   });
 
+  it('refuses a request sent by a page, whatever its site', async () => {
+    expect(await request(port, '/open-files', { 'sec-fetch-site': 'same-origin' })).toMatchObject({ status: 403 });
+    expect(await request(port, '/open-files', { 'sec-fetch-site': 'none' })).toMatchObject({ status: 200 });
+  });
+
+  it('never listens when it is disposed while still starting', async () => {
+    const late = createBridgeServer();
+
+    late.dispose();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    expect(late.server.listening).toBe(false);
+    expect(late.port).toBeUndefined();
+  });
+
   it('does not know any other route or method', async () => {
     expect(await request(port, '/nothing')).toMatchObject({ status: 404, body: { error: 'not found' } });
     expect(await request(port, '/active-file', {}, 'POST')).toMatchObject({ status: 404 });
@@ -121,6 +140,12 @@ describe('the bridge server', () => {
   describe('/active-file', () => {
     it('says when there is no active file', async () => {
       expect(await request(port, '/active-file')).toMatchObject({ status: 404, body: { error: 'no active file' } });
+    });
+
+    it('does not share an untitled document, like the list of open files', async () => {
+      host.editor = { document: document('/w/untitled', 'draft', { isUntitled: true }) };
+
+      expect(await request(port, '/active-file')).toMatchObject({ status: 404 });
     });
 
     it('returns the path and the content of the active file', async () => {
@@ -165,6 +190,37 @@ describe('the bridge server', () => {
     it('returns an empty list when nothing is open', async () => {
       expect((await request(port, '/open-files')).body).toEqual({ files: [] });
     });
+  });
+
+  it('withholds a protected buffer through both routes after the human opens a directory alias', async () => {
+    const systemEnvironment = await prepareTestEnvironment('filesystem', 'editor-protection');
+
+    try {
+      const humanAlias = path.join(systemEnvironment, 'alias');
+
+      await fs.symlink(
+        path.join(systemEnvironment, '.ssh'),
+        humanAlias,
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+
+      const humanPath = path.join(humanAlias, 'document.txt');
+      const humanDocument = document(humanPath, 'synthetic protected document');
+
+      host.editor = { document: humanDocument };
+      host.documents = [humanDocument];
+
+      expect(await request(port, '/active-file')).toMatchObject({
+        status: 403,
+        body: { path: humanPath, protected: true },
+      });
+
+      expect((await request(port, '/open-files')).body).toEqual({
+        files: [{ path: humanPath, protected: true }],
+      });
+    } finally {
+      await fs.rm(systemEnvironment, { recursive: true, force: true });
+    }
   });
 
   it('stops listening when disposed, and can be disposed twice', async () => {

@@ -11,11 +11,11 @@ import { McpTool } from '../../../src/mcp/mcp_tool';
 import type { McpToolInfo } from '../../../src/mcp/mcp_tool_info';
 import { MAX_DESCRIPTION_CHARS } from '../../../src/mcp/mcp_tool_limits';
 import { PermissionError } from '../../../src/permissions';
-import type { ToolAccessGuard } from '../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../src/tools/security_service';
 import { openFolder } from '../../support/fake_vscode';
 
-const guard = { authorize: vi.fn(async (..._args: unknown[]) => undefined) };
-const asGuard = () => guard as unknown as ToolAccessGuard;
+const guard = { authorize: vi.fn(async (..._args: unknown[]) => ({ revalidate: async () => undefined })) };
+const asGuard = () => guard as unknown as SecurityService;
 const clients: McpClient[] = [];
 
 async function connect(): Promise<McpClient> {
@@ -36,6 +36,7 @@ describe('McpTool', () => {
   beforeEach(() => {
     openFolder(process.cwd());
     guard.authorize.mockReset();
+    guard.authorize.mockImplementation(async () => ({ revalidate: async () => undefined }));
   });
 
   afterEach(() => {

@@ -1,12 +1,10 @@
 import * as vscode from 'vscode';
 import { t } from '../../../i18n';
-import { removalEffect } from '../../../permissions';
 import { findDirtyDocuments, resolvePath, resourcePath } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import type { SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { ACCESS_PARAMETER } from '../../access_parameter';
 import { readAccessArg, readStringArg } from '../../tool_input';
 import { toolSuccess } from '../../tool_result';
-import { findProtectedTreeEntry } from './protected_tree_entry';
 import { unsavedChangesFailure } from './unsaved_changes_failure';
 
 export class DeleteFileTool implements Tool {
@@ -29,7 +27,7 @@ export class DeleteFileTool implements Tool {
     required: ['path'],
   };
 
-  constructor(private readonly accessGuard: ToolAccessGuard) {}
+  constructor(private readonly accessGuard: SecurityService) {}
 
   async execute(input: unknown, context?: ToolExecutionContext): Promise<ToolExecutionResult> {
     const resolved = await resolvePath(readStringArg(input, 'path') ?? '');
@@ -41,18 +39,12 @@ export class DeleteFileTool implements Tool {
       return unsavedChangesFailure(this.id, fsPath);
     }
 
-    const protectedEntry =
-      isDirectory && !this.accessGuard.isProtected(fsPath)
-        ? await findProtectedTreeEntry(resolved.uri, (path) => this.accessGuard.isProtected(path), context?.signal)
-        : undefined;
-
-    await this.accessGuard.assertPath(this, 'delete', resolved, isDirectory, {
+    await this.accessGuard.assertPath(this, 'delete', fsPath, isDirectory, {
       detail: isDirectory ? t('detail.folderToTrash') : undefined,
-      effects: [removalEffect(fsPath)],
-      protectedDescendant: protectedEntry ? resourcePath(protectedEntry.source) : undefined,
       access: readAccessArg(input),
       signal: context?.signal,
     });
+
     await vscode.workspace.fs.delete(resolved.uri, {
       recursive: isDirectory,
       useTrash: true,

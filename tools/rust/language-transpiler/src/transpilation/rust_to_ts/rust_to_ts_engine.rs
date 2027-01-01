@@ -32,8 +32,16 @@ pub(crate) struct RustToTsEngine {
 
 impl RustToTsEngine {
     pub(crate) fn new(config: Config) -> Result<Self, Box<dyn Error>> {
-        let projects =
+        let mut projects =
             RustProjects::analyse(config.crates().iter().map(CrateConfiguration::source))?;
+
+        for configuration in config.crates() {
+            projects.publish_as(
+                &configuration.source().canonicalize()?,
+                configuration.package(),
+                configuration.publish(),
+            )?;
+        }
 
         Ok(Self {
             config,

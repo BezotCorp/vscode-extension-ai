@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,15 +7,15 @@ vi.mock('vscode', async () => (await import('../../../../support/fake_vscode')).
 import { MAX_PATHS } from '../../../../../src/tools/local/git/git_argument_constants';
 import { readRepositoryPaths } from '../../../../../src/tools/local/git/git_arguments';
 import { openFolder } from '../../../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../../../support/test_environment';
 
 describe('readRepositoryPaths', () => {
   let base: string;
   let repository: string;
 
   beforeEach(async () => {
-    base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-gitargs-')));
+    base = await prepareTestEnvironment('filesystem', 'repository-paths');
     repository = path.join(base, 'repo');
-    await fs.mkdir(repository);
     openFolder(repository);
   });
 

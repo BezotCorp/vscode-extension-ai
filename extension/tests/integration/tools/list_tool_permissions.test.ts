@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,8 +12,9 @@ import type { McpManager } from '../../../src/mcp';
 import type { ToolPermissionInfo } from '../../../src/permissions';
 import { listToolPermissions } from '../../../src/tools/list_tool_permissions';
 import { FileToolServices } from '../../../src/tools/local';
-import type { ToolAccessGuard } from '../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../src/tools/security_service';
 import { openFolder } from '../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../support/test_environment';
 
 let base: string;
 let files: FileToolServices;
@@ -23,11 +23,11 @@ const guard = (reasons: Record<string, string> = {}) =>
     assertReadable: async () => undefined,
     assertPath: async () => undefined,
     unavailableReason: (tool: { id: string }) => reasons[tool.id],
-  }) as unknown as ToolAccessGuard;
+  }) as unknown as SecurityService;
 
 describe('the tools the extension provides', () => {
   beforeEach(async () => {
-    base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-default-tools-')));
+    base = await prepareTestEnvironment('filesystem', 'tool-registry');
     openFolder(base);
     files = new FileToolServices(path.join(base, 'storage'));
   });

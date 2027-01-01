@@ -71,6 +71,9 @@ if [ "$HEAD_BRANCH" = "release/pending" ] && [ "$BASE_BRANCH" = "main" ]; then
   EXPECTED_HEAD=$(gh pr view --repo "$REPO" "$PR_NUMBER" \
     --json headRefOid --jq .headRefOid)
 
+  TARGETS=$(jq -ce '.include | map(.target) | select(length > 0)' \
+    .github/release-platforms.json)
+
   for _ in {1..80}; do
     CHECKS=$(gh pr checks --repo "$REPO" "$PR_NUMBER" \
       --json name,bucket 2>/dev/null) || true
@@ -82,8 +85,12 @@ if [ "$HEAD_BRANCH" = "release/pending" ] && [ "$BASE_BRANCH" = "main" ]; then
         exit 1
       fi
 
-      if jq -e '
-        ([.[] | select(.name | contains("CI control ("))] | length) == 7
+      # Every configured platform must have passed its own control.
+      if jq -e --argjson targets "$TARGETS" '
+        . as $checks
+        | all($targets[]; . as $target
+            | any($checks[]; (.name | contains("CI control (\($target))"))
+                and .bucket == "pass"))
         and all(.[]; .bucket == "pass" or .bucket == "skipping")
         and all(.[] | select(.name | contains("CI control (")); .bucket == "pass")
       ' <<< "$CHECKS" >/dev/null; then

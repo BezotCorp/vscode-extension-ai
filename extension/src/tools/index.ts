@@ -4,6 +4,8 @@ export { FileObservationOrigin } from './file_observation_origin';
 export { GuardOptions } from './guard_options';
 export { listToolPermissions } from './list_tool_permissions';
 export { FileToolServices } from './local';
+export { SecurityAuthorization } from './security_authorization';
+export { SecurityService } from './security_service';
 export { Tool } from './tool';
 export { ToolAccessGuard } from './tool_access_guard';
 export { ToolCall } from './tool_call';

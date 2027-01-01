@@ -9,5 +9,7 @@ export type GitPlan = {
   detail?: string;
   // Absolute paths the command touches; protected ones always need the user's answer.
   paths?: string[];
+  // Absolute paths of everything the command reaches, when it goes further than `paths` (a folder to stage).
+  reaches?: string[];
   timeoutMs?: number;
 };

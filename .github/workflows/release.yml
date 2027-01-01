@@ -34,6 +34,22 @@ jobs:
     secrets: inherit
     permissions:
       contents: write
+    with:
+      source-sha: ${{ needs.version.outputs.source-sha }}
+      version: ${{ needs.version.outputs.version }}
+
+  distribute:
+    needs: [version, publish]
+    if: >-
+      always() && !cancelled() &&
+      needs.version.result == 'success' &&
+      (needs.publish.result == 'success' ||
+      (needs.version.outputs.publish == 'false' &&
+      needs.publish.result == 'skipped'))
+    uses: ./.github/workflows/worker-distribute.yml
+    secrets: inherit
+    permissions:
+      contents: read
       id-token: write
     with:
       source-sha: ${{ needs.version.outputs.source-sha }}

@@ -33,5 +33,373 @@
     "description": "Controlled filesystem containing ordinary and protected resources for permission integration tests.",
     "arguments": ["filesystem", "permissions"],
     "path": "filesystem/permissions"
+  },
+  {
+    "id": "01a2cbee-e17b-7243-ac57-2e5948dfa46f",
+    "name": "Filesystem tool registry",
+    "description": "Controlled initial environment for filesystem tool-registry integration tests.",
+    "arguments": ["filesystem", "tool-registry"],
+    "path": "filesystem/tool-registry"
+  },
+  {
+    "id": "01a2cbee-e17b-75f0-91b2-8f378dff20cc",
+    "name": "Filesystem file flow",
+    "description": "Controlled initial environment for filesystem file-flow integration tests.",
+    "arguments": ["filesystem", "file-flow"],
+    "path": "filesystem/file-flow",
+    "directories": ["ws/dir"]
+  },
+  {
+    "id": "01a2cbee-e17b-734a-850b-3e6ab278d588",
+    "name": "Filesystem write pipeline",
+    "description": "Controlled initial environment for filesystem write-pipeline integration tests.",
+    "arguments": ["filesystem", "write-pipeline"],
+    "path": "filesystem/write-pipeline"
+  },
+  {
+    "id": "01a2cbee-e17b-711d-b661-9a6b0427f2be",
+    "name": "Filesystem repository paths",
+    "description": "Controlled initial environment for filesystem repository-paths integration tests.",
+    "arguments": ["filesystem", "repository-paths"],
+    "directories": ["repo"]
+  },
+  {
+    "id": "01a2cbee-e17b-7020-83e8-22c5ab51a557",
+    "name": "Filesystem open documents",
+    "description": "Controlled initial environment for filesystem open-documents integration tests.",
+    "arguments": ["filesystem", "open-documents"],
+    "path": "filesystem/open-documents",
+    "directories": ["dir"]
+  },
+  {
+    "id": "01a2cbee-e17b-736a-b012-cbd7170de0ac",
+    "name": "Filesystem resolve path",
+    "description": "Controlled initial environment for filesystem resolve-path integration tests.",
+    "arguments": ["filesystem", "resolve-path"],
+    "path": "filesystem/resolve-path",
+    "directories": ["first", "elsewhere"]
+  },
+  {
+    "id": "01a2cbee-e17c-7eb1-9c81-8aa7ad86cb80",
+    "name": "Filesystem structural workspace",
+    "description": "Controlled initial environment for filesystem structural-workspace integration tests.",
+    "arguments": ["filesystem", "structural-workspace"],
+    "directories": ["packages/app", "packages/other"]
+  },
+  {
+    "id": "01a2cbee-e17c-75e2-b7d3-74b5874c0b55",
+    "name": "Filesystem listing empty",
+    "description": "Controlled initial environment for filesystem listing empty integration tests.",
+    "arguments": ["filesystem", "listing", "empty"],
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17c-7e5c-9285-c76d981d4bfa",
+    "name": "Filesystem listing sorted tree",
+    "description": "Controlled initial environment for filesystem listing sorted-tree integration tests.",
+    "arguments": ["filesystem", "listing", "sorted-tree"],
+    "path": "filesystem/listing/sorted-tree",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17c-756c-b8ed-240926041dc6",
+    "name": "Filesystem listing single file",
+    "description": "Controlled initial environment for filesystem listing single-file integration tests.",
+    "arguments": ["filesystem", "listing", "single-file"],
+    "path": "filesystem/listing/single-file",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17c-792a-ad73-9ed005eab16f",
+    "name": "Filesystem listing ignored tree",
+    "description": "Controlled initial environment for filesystem listing ignored-tree integration tests.",
+    "arguments": ["filesystem", "listing", "ignored-tree"],
+    "path": "filesystem/listing/ignored-tree",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17c-7be8-8b06-afb43e18945b",
+    "name": "Filesystem listing directory alias",
+    "description": "Controlled initial environment for filesystem listing directory-alias integration tests.",
+    "arguments": ["filesystem", "listing", "directory-alias"],
+    "path": "filesystem/listing/directory-alias",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17c-7fac-950b-00f9f3878033",
+    "name": "Filesystem listing two folders",
+    "description": "Controlled initial environment for filesystem listing two-folders integration tests.",
+    "arguments": ["filesystem", "listing", "two-folders"],
+    "path": "filesystem/listing/two-folders",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17c-7846-842f-a589d657534b",
+    "name": "Filesystem listing empty folder",
+    "description": "Controlled initial environment for filesystem listing empty-folder integration tests.",
+    "arguments": ["filesystem", "listing", "empty-folder"],
+    "directories": ["ws", "ws/empty"]
+  },
+  {
+    "id": "01a2cbee-e17c-7146-99fb-605a15d6adcc",
+    "name": "Filesystem listing entry limit",
+    "description": "Controlled initial environment for filesystem listing entry-limit integration tests.",
+    "arguments": ["filesystem", "listing", "entry-limit"],
+    "directories": ["ws", "ws/many"],
+    "numbered_empty_files": {
+      "ws/many": 1005
+    }
+  },
+  {
+    "id": "01a2cbee-e17c-7cd5-b669-0096f55d5c20",
+    "name": "Filesystem listing folder access",
+    "description": "Controlled initial environment for filesystem listing folder-access integration tests.",
+    "arguments": ["filesystem", "listing", "folder-access"],
+    "path": "filesystem/listing/folder-access",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17c-77c6-9701-8ef9ce9b786c",
+    "name": "Filesystem listing matching lines",
+    "description": "Controlled initial environment for filesystem listing matching-lines integration tests.",
+    "arguments": ["filesystem", "listing", "matching-lines"],
+    "path": "filesystem/listing/matching-lines",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7803-893f-23fe749e42f2",
+    "name": "Filesystem listing no match",
+    "description": "Controlled initial environment for filesystem listing no-match integration tests.",
+    "arguments": ["filesystem", "listing", "no-match"],
+    "path": "filesystem/listing/no-match",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-79a2-afa5-c11ba997a6c9",
+    "name": "Filesystem listing glob files",
+    "description": "Controlled initial environment for filesystem listing glob-files integration tests.",
+    "arguments": ["filesystem", "listing", "glob-files"],
+    "path": "filesystem/listing/glob-files",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7745-b573-51e0e9549b85",
+    "name": "Filesystem listing ignored file",
+    "description": "Controlled initial environment for filesystem listing ignored-file integration tests.",
+    "arguments": ["filesystem", "listing", "ignored-file"],
+    "path": "filesystem/listing/ignored-file",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-79e1-8e4c-af9b641d9627",
+    "name": "Filesystem listing binary file",
+    "description": "Controlled initial environment for filesystem listing binary-file integration tests.",
+    "arguments": ["filesystem", "listing", "binary-file"],
+    "path": "filesystem/listing/binary-file",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-79db-a68a-e2fdbb853969",
+    "name": "Filesystem listing editor buffer",
+    "description": "Controlled initial environment for filesystem listing editor-buffer integration tests.",
+    "arguments": ["filesystem", "listing", "editor-buffer"],
+    "path": "filesystem/listing/editor-buffer",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-73da-b4cb-e7a413d1c3be",
+    "name": "Filesystem listing match limit",
+    "description": "Controlled initial environment for filesystem listing match-limit integration tests.",
+    "arguments": ["filesystem", "listing", "match-limit"],
+    "path": "filesystem/listing/match-limit",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7650-a37d-147dbabe6d72",
+    "name": "Filesystem listing partial refusal",
+    "description": "Controlled initial environment for filesystem listing partial-refusal integration tests.",
+    "arguments": ["filesystem", "listing", "partial-refusal"],
+    "path": "filesystem/listing/partial-refusal",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7f0a-ae15-92dae5b61f68",
+    "name": "Filesystem listing needle file",
+    "description": "Controlled initial environment for filesystem listing needle-file integration tests.",
+    "arguments": ["filesystem", "listing", "needle-file"],
+    "path": "filesystem/listing/needle-file",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7a02-9ef7-2549996f7112",
+    "name": "Filesystem changes single file",
+    "description": "Controlled initial environment for filesystem changes single-file integration tests.",
+    "arguments": ["filesystem", "changes", "single-file"],
+    "path": "filesystem/changes/single-file",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-78c6-8538-8ccf3c0c4f13",
+    "name": "Filesystem changes nested directory",
+    "description": "Controlled initial environment for filesystem changes nested-directory integration tests.",
+    "arguments": ["filesystem", "changes", "nested-directory"],
+    "path": "filesystem/changes/nested-directory",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7953-a1a7-b169a043ad8a",
+    "name": "Filesystem changes protected descendant",
+    "description": "Controlled initial environment for filesystem changes protected-descendant integration tests.",
+    "arguments": ["filesystem", "changes", "protected-descendant"],
+    "path": "filesystem/changes/protected-descendant",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7171-bfff-281768b2d99d",
+    "name": "Filesystem changes protected directory",
+    "description": "Controlled initial environment for filesystem changes protected-directory integration tests.",
+    "arguments": ["filesystem", "changes", "protected-directory"],
+    "path": "filesystem/changes/protected-directory",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7e25-82e3-7eb02a42628d",
+    "name": "Filesystem changes dirty directory",
+    "description": "Controlled initial environment for filesystem changes dirty-directory integration tests.",
+    "arguments": ["filesystem", "changes", "dirty-directory"],
+    "path": "filesystem/changes/dirty-directory",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7b2b-831d-cbb3ebed2c3a",
+    "name": "Filesystem changes movable file",
+    "description": "Controlled initial environment for filesystem changes movable-file integration tests.",
+    "arguments": ["filesystem", "changes", "movable-file"],
+    "path": "filesystem/changes/movable-file",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17d-7a3a-b956-50cb03a3d6b0",
+    "name": "Filesystem changes destination directory",
+    "description": "Controlled initial environment for filesystem changes destination-directory integration tests.",
+    "arguments": ["filesystem", "changes", "destination-directory"],
+    "path": "filesystem/changes/destination-directory",
+    "directories": ["ws", "ws/sub"]
+  },
+  {
+    "id": "01a2cbee-e17d-72fc-b292-5cfca8bd6749",
+    "name": "Filesystem changes existing destination",
+    "description": "Controlled initial environment for filesystem changes existing-destination integration tests.",
+    "arguments": ["filesystem", "changes", "existing-destination"],
+    "path": "filesystem/changes/existing-destination",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-7ac3-b84c-2e243bd7467e",
+    "name": "Filesystem changes protected move",
+    "description": "Controlled initial environment for filesystem changes protected-move integration tests.",
+    "arguments": ["filesystem", "changes", "protected-move"],
+    "path": "filesystem/changes/protected-move",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-7be5-b5ac-b143a9f9d4c4",
+    "name": "Filesystem changes nested protected tree",
+    "description": "Controlled initial environment for filesystem changes nested-protected-tree integration tests.",
+    "arguments": ["filesystem", "changes", "nested-protected-tree"],
+    "path": "filesystem/changes/nested-protected-tree",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-7d7d-8fcc-b3bebf20b5b2",
+    "name": "Filesystem changes protected tree root",
+    "description": "Controlled initial environment for filesystem changes protected-tree-root integration tests.",
+    "arguments": ["filesystem", "changes", "protected-tree-root"],
+    "path": "filesystem/changes/protected-tree-root",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-7c79-9a2c-4e044c90e637",
+    "name": "Filesystem changes destination protection",
+    "description": "Controlled initial environment for filesystem changes destination-protection integration tests.",
+    "arguments": ["filesystem", "changes", "destination-protection"],
+    "path": "filesystem/changes/destination-protection",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-7bbd-b6c2-4b4c575305fb",
+    "name": "Filesystem changes clean tree",
+    "description": "Controlled initial environment for filesystem changes clean-tree integration tests.",
+    "arguments": ["filesystem", "changes", "clean-tree"],
+    "path": "filesystem/changes/clean-tree",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-7784-a374-032444736644",
+    "name": "Filesystem changes directory alias",
+    "description": "Controlled initial environment for filesystem changes directory-alias integration tests.",
+    "arguments": ["filesystem", "changes", "directory-alias"],
+    "path": "filesystem/changes/directory-alias",
+    "directories": ["ws", "ws/tree"]
+  },
+  {
+    "id": "01a2cbee-e17e-71bf-a6fb-dccc4232df6a",
+    "name": "Filesystem changes cancellable tree",
+    "description": "Controlled initial environment for filesystem changes cancellable-tree integration tests.",
+    "arguments": ["filesystem", "changes", "cancellable-tree"],
+    "path": "filesystem/changes/cancellable-tree",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-74ef-9ff0-1036cf3579cf",
+    "name": "Filesystem changes two readable files",
+    "description": "Controlled initial environment for filesystem changes two-readable-files integration tests.",
+    "arguments": ["filesystem", "changes", "two-readable-files"],
+    "path": "filesystem/changes/two-readable-files",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-7ac9-9d17-efab8f919980",
+    "name": "Filesystem changes empty",
+    "description": "Controlled initial environment for filesystem changes empty integration tests.",
+    "arguments": ["filesystem", "changes", "empty"],
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-716f-9dde-5bac416df281",
+    "name": "Filesystem changes two files",
+    "description": "Controlled initial environment for filesystem changes two-files integration tests.",
+    "arguments": ["filesystem", "changes", "two-files"],
+    "path": "filesystem/changes/two-files",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-7093-a4cb-19b36bf29460",
+    "name": "Filesystem changes large files",
+    "description": "Controlled initial environment for filesystem changes large-files integration tests.",
+    "arguments": ["filesystem", "changes", "large-files"],
+    "path": "filesystem/changes/large-files",
+    "directories": ["ws"]
+  },
+  {
+    "id": "01a2cbee-e17e-7151-8604-b75bcab63745",
+    "name": "Filesystem editor protection",
+    "description": "Controlled initial environment for filesystem editor-protection integration tests.",
+    "arguments": ["filesystem", "editor-protection"],
+    "path": "filesystem/editor-protection"
+  },
+  {
+    "id": "01a2ce0d-718a-7cbd-9352-515448963eb5",
+    "name": "Release publication",
+    "description": "Prepared release files with stand-ins for the GitHub CLI and both extension registries.",
+    "arguments": ["release", "publication"],
+    "path": "release/publication"
+  },
+  {
+    "id": "01a2ce0f-a2c0-7816-8b56-fdd10787b349",
+    "name": "Linked repository instructions",
+    "description": "Window folder with instructions available only outside it or in a protected folder.",
+    "arguments": ["context", "linked-instructions"],
+    "path": "context/linked-instructions"
   }
 ]

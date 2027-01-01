@@ -99,6 +99,39 @@ describe('filesystem permissions across AI operations', () => {
     expect(human.permissionRequests[0]?.detail).toContain('dialog.reason.protected');
   });
 
+  it('asks before reading protected content through an alias created by the human', async () => {
+    const humanAlias = path.join(systemWorkspace, 'alias');
+
+    await fs.symlink(path.join(systemWorkspace, '.ssh'), humanAlias, process.platform === 'win32' ? 'junction' : 'dir');
+
+    human.permissionDecisions.push('dialog.button.no');
+
+    await expect(aiReadFileTool.execute({ path: 'alias/document.txt' })).rejects.toMatchObject({
+      reason: 'user_refused',
+    });
+
+    expect(human.permissionRequests).toHaveLength(1);
+    expect(human.permissionRequests[0]?.detail).toContain('dialog.reason.protected');
+  });
+
+  it('requires approval for an alias leading outside the open workspace', async () => {
+    const humanAlias = path.join(systemWorkspace, 'outside-alias');
+
+    await fs.symlink(
+      path.join(systemWorkspace, '..', 'outside'),
+      humanAlias,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+
+    human.permissionDecisions.push('dialog.button.no');
+
+    await expect(aiReadFileTool.execute({ path: 'outside-alias/document.txt' })).rejects.toMatchObject({
+      reason: 'user_refused',
+    });
+
+    expect(human.permissionRequests).toHaveLength(1);
+  });
+
   it('prevents the AI from retrying a refused deletion through a batch tool', async () => {
     await humanPermissionStore.set('delete_file', 'ask', 'currentSession');
 

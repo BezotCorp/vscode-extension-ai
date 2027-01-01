@@ -17,6 +17,20 @@ export async function findProtectedTreeEntry(
   signal?: AbortSignal,
   destinationRoot?: vscode.Uri,
 ): Promise<ProtectedTreeEntry | undefined> {
+  for await (const entry of protectedTreeEntries(sourceRoot, isProtected, signal, destinationRoot)) {
+    return entry;
+  }
+
+  return undefined;
+}
+
+// Consumers can stop at the first result or inspect the complete protected scope.
+export async function* protectedTreeEntries(
+  sourceRoot: vscode.Uri,
+  isProtected: (path: string) => boolean,
+  signal?: AbortSignal,
+  destinationRoot?: vscode.Uri,
+): AsyncGenerator<ProtectedTreeEntry> {
   for (const [name, type] of await vscode.workspace.fs.readDirectory(sourceRoot)) {
     if (signal?.aborted) {
       throw new Error('Generation aborted');
@@ -27,21 +41,16 @@ export async function findProtectedTreeEntry(
     const isDirectory = Boolean(type & vscode.FileType.Directory);
 
     if (isProtected(resourcePath(source)) || (destination !== undefined && isProtected(resourcePath(destination)))) {
-      return {
-        source,
-        destination,
-        isDirectory,
-      };
+      yield { source, destination, isDirectory };
+
+      // Confirmation covers this protected subtree as a whole.
+      if (isDirectory) {
+        continue;
+      }
     }
 
     if (isDirectory && !(type & vscode.FileType.SymbolicLink)) {
-      const nested = await findProtectedTreeEntry(source, isProtected, signal, destination);
-
-      if (nested) {
-        return nested;
-      }
+      yield* protectedTreeEntries(source, isProtected, signal, destination);
     }
   }
-
-  return undefined;
 }

@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +11,7 @@ import { WRITE_FILE_MACHINE } from '../../../../../src/tools/local/filesystem/wr
 import { WriteFilePipeline } from '../../../../../src/tools/local/filesystem/write_file_pipeline';
 import { sha256Hex } from '../../../../../src/workspace';
 import { FakeUri, fakeVscode } from '../../../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../../../support/test_environment';
 
 const DEAD_PID = 2_147_483_000;
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -27,10 +27,9 @@ const backups = async () => fs.readdir(path.join(storage, 'write-backups')).catc
 
 describe('WriteFilePipeline', () => {
   beforeEach(async () => {
-    base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-pipeline-')));
+    base = await prepareTestEnvironment('filesystem', 'write-pipeline');
     storage = path.join(base, 'storage');
     target = path.join(base, 'file.txt');
-    await fs.writeFile(target, 'original');
     pipeline = new WriteFilePipeline(storage);
   });
 
@@ -90,12 +89,25 @@ describe('WriteFilePipeline', () => {
     expect(await backups()).toEqual([]);
   });
 
-  it('restores the original when what was written is not what was intended', async () => {
+  it('keeps an independent change made after the write, and the safety copy', async () => {
     const real = fakeVscode.workspace.fs.writeFile;
 
-    vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file, _content) =>
-      real(file, bytes('corrupted')),
+    vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file) =>
+      real(file, bytes('someone else')),
     );
+
+    const record = await pipeline.run(uri(), bytes('updated'), sha256Hex(bytes('original')));
+
+    expect(record.state).toBe('restore_failed');
+    expect((record.data as WriteFileData).reason).toBe('changed_independently');
+    expect(await onDisk()).toBe('someone else');
+    expect(await backups()).toHaveLength(1);
+  });
+
+  it('restores the original when only part of the new content was written', async () => {
+    const real = fakeVscode.workspace.fs.writeFile;
+
+    vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file) => real(file, bytes('upd')));
 
     const record = await pipeline.run(uri(), bytes('updated'), sha256Hex(bytes('original')));
 
@@ -186,8 +198,33 @@ describe('WriteFilePipeline', () => {
       expect((record?.data as WriteFileData | undefined)?.reason).toBe('file_changed_before_physical_write');
     });
 
+    it('repairs a write that was interrupted halfway', async () => {
+      await fs.writeFile(target, 'reco');
+      await fs.mkdir(path.join(storage, 'write-backups'), { recursive: true });
+      await fs.writeFile(path.join(storage, 'write-backups', 'op-f'), 'original');
+      interrupted('op-f', 'recovered', sha256Hex(bytes('original')), 'write_pending');
+
+      const [record] = await pipeline.recover();
+
+      expect(record?.state).toBe('restore_done');
+      expect(await onDisk()).toBe('original');
+    });
+
+    it('does not restore over a change made while the operation was interrupted', async () => {
+      await fs.writeFile(target, 'changed by someone else');
+      await fs.mkdir(path.join(storage, 'write-backups'), { recursive: true });
+      await fs.writeFile(path.join(storage, 'write-backups', 'op-g'), 'original');
+      interrupted('op-g', 'recovered', sha256Hex(bytes('original')), 'restore_file');
+
+      const [record] = await pipeline.recover();
+
+      expect(record?.state).toBe('restore_failed');
+      expect(await onDisk()).toBe('changed by someone else');
+      expect(await backups()).toEqual(['op-g']);
+    });
+
     it('restores the original of an operation interrupted while it was being restored', async () => {
-      await fs.writeFile(target, 'half written');
+      await fs.writeFile(target, 'reco');
       await fs.mkdir(path.join(storage, 'write-backups'), { recursive: true });
       await fs.writeFile(path.join(storage, 'write-backups', 'op-e'), 'original');
       interrupted('op-e', 'recovered', sha256Hex(bytes('original')), 'restore_file');

@@ -1,28 +1,38 @@
-use std::fs;
 use std::path::PathBuf;
 
 use semver::Version;
 
-use crate::Result;
+use crate::local_git_repository::LocalGitRepository;
 use crate::manifest;
+use crate::prepared_file::PreparedFile;
 use crate::release_plan::ReleasePlan;
 use crate::release_unit_history::ReleaseUnitHistory;
 use crate::version_bump::VersionBump;
+use crate::{Result, invalid};
 
 pub(crate) struct ReleasePreparer {
     plan: ReleasePlan,
     workspace_root: PathBuf,
+    revision: String,
 }
 
 impl ReleasePreparer {
-    pub(crate) fn new(plan: ReleasePlan, workspace_root: PathBuf) -> Self {
+    pub(crate) fn new(plan: ReleasePlan, workspace_root: PathBuf, revision: String) -> Self {
         Self {
             plan,
             workspace_root,
+            revision,
         }
     }
 
     pub(crate) fn prepare(&self) -> Result<()> {
+        let repository = LocalGitRepository::open(&self.workspace_root)?;
+
+        if repository.resolve_revision("HEAD")? != self.revision {
+            return Err(invalid("The analyzed revision is no longer checked out").into());
+        }
+
+        let mut files = Vec::new();
         let mut prepared = 0usize;
 
         for history in self.plan.histories() {
@@ -30,60 +40,50 @@ impl ReleasePreparer {
                 continue;
             }
 
-            self.prepare_unit(history)?;
+            let next = history
+                .bump()
+                .next_version(history.unit().current_version());
+            let manifest_path = history.unit().manifest();
+            let original = repository
+                .show_file_at(&self.revision, manifest_path)?
+                .ok_or_else(|| invalid("The analyzed manifest is missing"))?;
+            let updated = manifest::updated_version(
+                &original,
+                history.unit().kind(),
+                history.unit().current_version(),
+                &next,
+            )?;
+
+            files.push(PreparedFile::new(
+                &self.workspace_root,
+                manifest_path,
+                Some(original),
+                updated,
+            )?);
+
+            let changelog = history.unit().root().join("CHANGELOG.md");
+            let previous = repository.show_file_at(&self.revision, &changelog)?;
+            let entry = changelog_entry(history, &next);
+            let updated = match previous.as_deref() {
+                Some(content) => prepend_entry(content, &entry),
+                None => format!("# Changelog\n\n{entry}"),
+            };
+
+            files.push(PreparedFile::new(
+                &self.workspace_root,
+                &changelog,
+                previous,
+                updated,
+            )?);
             prepared += 1;
         }
 
-        println!("Prepared {prepared} release unit(s)",);
-
-        Ok(())
-    }
-
-    fn prepare_unit(&self, history: &ReleaseUnitHistory) -> Result<()> {
-        let next = history
-            .bump()
-            .next_version(history.unit().current_version());
-
-        let manifest_path = self.workspace_root.join(history.unit().manifest());
-
-        manifest::update_version(
-            &manifest_path,
-            history.unit().kind(),
-            history.unit().current_version(),
-            &next,
-        )?;
-
-        self.update_changelog(history, &next)?;
-
-        println!(
-            "{}: {} -> {}",
-            history.unit().name(),
-            history.unit().current_version(),
-            next,
-        );
-
-        Ok(())
-    }
-
-    fn update_changelog(&self, history: &ReleaseUnitHistory, version: &Version) -> Result<()> {
-        let path = self
-            .workspace_root
-            .join(history.unit().root())
-            .join("CHANGELOG.md");
-
-        let entry = changelog_entry(history, version);
-
-        if path.is_file() {
-            let existing = fs::read_to_string(&path)?;
-
-            fs::write(path, prepend_entry(&existing, &entry))?;
-        } else {
-            let mut content = String::from("# Changelog\n\n");
-
-            content.push_str(&entry);
-
-            fs::write(path, content)?;
+        if repository.resolve_revision("HEAD")? != self.revision {
+            return Err(invalid("The checked-out revision changed during preparation").into());
         }
+
+        PreparedFile::apply_all(&files)?;
+        println!("Prepared {prepared} release unit(s)");
 
         Ok(())
     }

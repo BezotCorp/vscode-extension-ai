@@ -24,13 +24,13 @@ impl RepositoryBackend {
 
         let remote = RemoteRepository::open(source)?;
 
+        let revision = pinned_revision(&remote, revision)?;
+
         if let Some(repository) = current_matching(&remote)?
-            && let Some(revision) = resolve_available_local(&repository, &remote, revision)
+            && repository.has_revision(&revision)
         {
             return Ok((Self::Local(repository), revision));
         }
-
-        let revision = remote.resolve_revision(revision)?;
 
         Ok((Self::Remote(remote), revision))
     }
@@ -62,17 +62,17 @@ impl RepositoryBackend {
             .into());
         }
 
-        if let Some(repository) = current_matching(&remote)? {
-            let local_target = resolve_available_local(&repository, &remote, revision);
+        let revision = pinned_revision(&remote, revision)?;
+        let base_revision = pinned_revision(&remote, base_revision)?;
 
-            let local_base = resolve_available_local(&repository, &remote, base_revision);
-
-            if let (Some(revision), Some(base_revision)) = (local_target, local_base) {
-                return validate_local(repository, revision, base_revision);
-            }
+        if let Some(repository) = current_matching(&remote)?
+            && repository.has_revision(&revision)
+            && repository.has_revision(&base_revision)
+        {
+            return validate_local(repository, revision, base_revision);
         }
 
-        let comparison = remote.comparison(base_revision, revision)?;
+        let comparison = remote.comparison(&base_revision, &revision)?;
 
         let (base_revision, revision, revisions) = comparison.into_parts();
 
@@ -168,11 +168,7 @@ fn open_local_target(
         );
     }
 
-    if let Some(base_revision) = resolve_available_local(&repository, &remote, base_revision) {
-        return validate_local(repository, revision, base_revision);
-    }
-
-    let base_revision = remote.resolve_revision(base_revision)?;
+    let base_revision = pinned_revision(&remote, base_revision)?;
 
     if !repository.has_revision(&base_revision) {
         return Err(invalid(format!(
@@ -200,11 +196,13 @@ fn open_remote_target_local_base(
 
     let base_revision = local.resolve_revision(base_revision)?;
 
-    if let Some(target_revision) = resolve_available_local(&local, &remote, revision) {
-        return validate_local(local, target_revision, base_revision);
+    let revision = pinned_revision(&remote, revision)?;
+
+    if local.has_revision(&revision) {
+        return validate_local(local, revision, base_revision);
     }
 
-    let comparison = remote.comparison(&base_revision, revision)?;
+    let comparison = remote.comparison(&base_revision, &revision)?;
 
     let (remote_base, target_revision, revisions) = comparison.into_parts();
 
@@ -241,25 +239,11 @@ fn local_matches_remote(local: &LocalGitRepository, remote: &RemoteRepository) -
     Ok(remote.matches_source(&origin))
 }
 
-fn resolve_available_local(
-    local: &LocalGitRepository,
-    remote: &RemoteRepository,
-    revision: &str,
-) -> Option<String> {
-    if let Ok(revision) = local.resolve_revision(revision) {
-        return Some(revision);
-    }
-
-    if let Ok(revision) = local.resolve_origin_revision(revision) {
-        return Some(revision);
-    }
-
-    let hint = remote.local_revision_hint(revision)?;
-
-    if local.has_revision(&hint) {
-        Some(hint)
-    } else {
-        None
+fn pinned_revision(remote: &RemoteRepository, revision: &str) -> Result<String> {
+    // The forge-provided event SHA is an immutable revision of that event.
+    match remote.local_revision_hint(revision) {
+        Some(sha) => Ok(sha),
+        None => remote.resolve_revision(revision),
     }
 }
 

@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import { getWorkspaceRoots, IGNORED_DIRECTORIES, resolvePath, resourcePath } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import type { SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { getFileError } from '../../tool_error_codes';
 import { readStringArrayArg } from '../../tool_input';
 import { toolFailure, toolSuccess } from '../../tool_result';
@@ -40,7 +40,7 @@ export class ListFilesTool implements Tool {
     },
   };
 
-  constructor(private readonly accessGuard: ToolAccessGuard) {}
+  constructor(private readonly accessGuard: SecurityService) {}
 
   async execute(input: unknown, context?: ToolExecutionContext): Promise<ToolExecutionResult> {
     const values = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
@@ -105,7 +105,7 @@ export class ListFilesTool implements Tool {
 
       const resolved = await resolvePath(requestedPath);
 
-      await this.accessGuard.assertReadable(this, resolved, true, {
+      await this.accessGuard.assertReadable(this, resourcePath(resolved.uri), true, {
         signal: context?.signal,
       });
 

@@ -6,14 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('vscode', async () => (await import('../../../../support/fake_vscode')).fakeVscode);
 
 import { FormatCodeTool } from '../../../../../src/tools/local/code/format_code_tool';
-import type { ToolAccessGuard } from '../../../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../../../src/tools/security_service';
 import { openFolder } from '../../../../support/fake_vscode';
 
 const guard = {
-  authorize: vi.fn(async (..._args: unknown[]) => undefined),
+  assertAvailable: vi.fn(),
+  authorize: vi.fn(async (..._args: unknown[]) => ({ revalidate: async () => undefined })),
 };
 
-const asGuard = () => guard as unknown as ToolAccessGuard;
+const asGuard = () => guard as unknown as SecurityService;
 
 let root: string;
 
@@ -58,6 +59,19 @@ describe('format_code', () => {
 
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it('refuses paths of several repositories when one manages its own formatting', async () => {
+    await write(path.join(root, 'src', 'lib.rs'), 'pub fn value() {}\n');
+    await write(path.join(root, 'nested', 'src', 'lib.rs'), 'pub fn value() {}\n');
+    await fs.mkdir(path.join(root, 'nested', '.git'));
+    await declareFormattingHook(true);
+
+    const result = await new FormatCodeTool(asGuard()).execute({ paths: ['src/lib.rs', 'nested/src/lib.rs'] });
+
+    expect(result).toMatchObject({ status: 'error', executed: false });
+    expect(JSON.stringify(result)).toContain('mixed_repositories');
+    expect(guard.authorize).not.toHaveBeenCalled();
   });
 
   it('defers repository-managed formatting to an active pre-commit hook without executing it', async () => {

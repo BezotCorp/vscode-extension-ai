@@ -25,12 +25,15 @@ import {
   GitSwitchTool,
   GitUnstageTool,
 } from '../../../../../src/tools/local/git';
-import type { ToolAccessGuard } from '../../../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../../../src/tools/security_service';
 import type { ToolExecutionResult } from '../../../../../src/tools/tool_execution_result';
 import { FakeUri, fakeVscode, openFolder } from '../../../../support/fake_vscode';
 
-const guard = { authorize: vi.fn(async (..._args: unknown[]) => undefined) };
-const asGuard = () => guard as unknown as ToolAccessGuard;
+const guard = {
+  assertAvailable: vi.fn(),
+  authorize: vi.fn(async (..._args: unknown[]) => ({ revalidate: async () => undefined })),
+};
+const asGuard = () => guard as unknown as SecurityService;
 const saved = { ...process.env };
 
 let base: string;
@@ -72,6 +75,24 @@ describe('git tools', () => {
     await fs.rm(base, { recursive: true, force: true });
   });
 
+  describe('a window below the repository root', () => {
+    it('authorizes the repository too, and reports the protected files that adding would stage', async () => {
+      const folder = path.join(repo, 'sub');
+
+      await fs.mkdir(folder);
+      await write('sub/.env', 'SECRET=1\n');
+      await write('sub/ok.txt', 'ok\n');
+      openFolder(folder);
+
+      await new GitAddTool(asGuard()).execute({ paths: ['.'] });
+
+      const request = guard.authorize.mock.calls[0]?.[0] as { resources: { path: string }[]; reaches: string[] };
+
+      expect(request.resources.map((resource) => resource.path)).toEqual(expect.arrayContaining([repo, folder]));
+      expect(request.reaches).toContain(path.join(folder, '.env'));
+    });
+  });
+
   describe('reading', () => {
     it('shows the branch and the changed, staged and untracked files, without asking', async () => {
       await write('a.txt', 'changed\n');
@@ -90,7 +111,7 @@ describe('git tools', () => {
       await new GitStatusTool(asGuard()).execute({});
 
       expect(authorized().action).toBe(`run Git Status in ${repo}`);
-      expect(authorized().resources).toEqual([]);
+      expect(authorized().resources).toEqual([{ path: repo, isDirectory: true }]);
     });
 
     it('lists commits, for a revision and a number', async () => {
@@ -108,7 +129,7 @@ describe('git tools', () => {
       const result = await new GitLogTool(asGuard()).execute({ paths: ['a.txt'] });
 
       expect(content(result)).toContain('first commit');
-      expect(authorized().resources.map((resource) => resource.path)).toEqual([path.join(repo, 'a.txt')]);
+      expect(authorized().resources.map((resource) => resource.path)).toEqual([repo, path.join(repo, 'a.txt')]);
     });
 
     it('refuses a log count out of range and a revision that is not one', async () => {

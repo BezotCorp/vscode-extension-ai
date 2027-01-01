@@ -113,6 +113,17 @@ function parents(start: vscode.Uri): vscode.Uri[] {
   for (;;) {
     result.push(current);
 
+    if (current.scheme === 'file') {
+      const parent = path.dirname(current.fsPath);
+
+      if (parent === current.fsPath) {
+        return result;
+      }
+
+      current = vscode.Uri.file(parent);
+      continue;
+    }
+
     const parentPath = path.posix.dirname(current.path);
 
     if (parentPath === current.path) {

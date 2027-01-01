@@ -4,6 +4,7 @@ use crate::analyzer::ReleaseAnalyzer;
 use crate::cli_action::CliAction;
 use crate::failure_mode::FailureMode;
 use crate::git_repository::GitRepository;
+use crate::local_git_repository::LocalGitRepository;
 use crate::preparer::ReleasePreparer;
 use crate::{Result, invalid};
 
@@ -174,9 +175,18 @@ impl Cli {
             .ok_or_else(|| invalid("prepare requires a local repository workspace"))?
             .to_path_buf();
 
+        let local = LocalGitRepository::open(&workspace_root)?;
+
+        if local.resolve_revision("HEAD")? != repository.revision() {
+            return Err(
+                invalid("Preparation requires the analyzed revision to be checked out").into(),
+            );
+        }
+
+        let revision = repository.revision().to_owned();
         let plan = ReleaseAnalyzer::new(repository)?.analyze()?;
 
-        ReleasePreparer::new(plan, workspace_root).prepare()
+        ReleasePreparer::new(plan, workspace_root, revision).prepare()
     }
 }
 

@@ -13,12 +13,15 @@ export function createChatMessage(role: ChatRole, content: string, toolRounds?: 
     role,
     content,
     createdAt: new Date().toISOString(),
-    ...(toolRounds && toolRounds.length > 0 && { toolRounds }),
+    ...(toolRounds && toolRounds.length > 0 && { toolRounds: structuredClone(toolRounds) }),
   };
 }
 
 export function cloneChatMessage(message: ChatMessage): ChatMessage {
-  return { ...message };
+  return {
+    ...message,
+    ...(message.toolRounds && { toolRounds: structuredClone(message.toolRounds) }),
+  };
 }
 
 // A stored assistant message holds the text of every round in order, followed by the closing answer.

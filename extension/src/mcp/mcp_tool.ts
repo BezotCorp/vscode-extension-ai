@@ -1,8 +1,8 @@
 import { t } from '../i18n';
 import { sanitizeForPrompt } from '../permissions';
 import {
+  type SecurityService,
   type Tool,
-  type ToolAccessGuard,
   type ToolExecutionContext,
   type ToolExecutionResult,
   type ToolParametersSchema,
@@ -34,7 +34,7 @@ export class McpTool implements Tool {
     private readonly serverName: string,
     private readonly info: McpToolInfo,
     private readonly client: McpClient,
-    private readonly accessGuard: ToolAccessGuard,
+    private readonly accessGuard: SecurityService,
     id = mcpToolId(serverName, info.name),
   ) {
     this.id = id;
@@ -53,7 +53,7 @@ export class McpTool implements Tool {
     const resource = `${this.serverName}/${this.info.name}`;
     const base = { server: this.serverName, tool: this.info.name };
 
-    await this.accessGuard.authorize(
+    const authorization = await this.accessGuard.authorize(
       {
         tool: this,
         action: `call the MCP tool ${sanitizeForPrompt(resource)}`,
@@ -61,12 +61,15 @@ export class McpTool implements Tool {
           tool: sanitizeForPrompt(resource),
         }),
         resources: [],
+        operation: 'tool',
         detail: t('detail.arguments', {
           arguments: sanitizeForPrompt(JSON.stringify(input ?? {}), 500),
         }),
       },
       context?.signal,
     );
+
+    await authorization.revalidate();
 
     try {
       const result = await this.client.callTool(this.info.name, input, context?.signal);

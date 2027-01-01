@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,8 +10,9 @@ vi.mock('../../../src/i18n', () => ({
 
 import { createBuiltInTools, createDefaultToolRegistry } from '../../../src/tools/default_tools';
 import { FileToolServices } from '../../../src/tools/local';
-import type { ToolAccessGuard } from '../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../src/tools/security_service';
 import { openFolder } from '../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../support/test_environment';
 
 const EXPECTED_TOOLS = [
   'read_file',
@@ -54,11 +54,11 @@ const guard = (reasons: Record<string, string> = {}) =>
     assertReadable: async () => undefined,
     assertPath: async () => undefined,
     unavailableReason: (tool: { id: string }) => reasons[tool.id],
-  }) as unknown as ToolAccessGuard;
+  }) as unknown as SecurityService;
 
 describe('the tools the extension provides', () => {
   beforeEach(async () => {
-    base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-default-tools-')));
+    base = await prepareTestEnvironment('filesystem', 'tool-registry');
     openFolder(base);
     files = new FileToolServices(path.join(base, 'storage'));
   });
@@ -150,8 +150,6 @@ describe('the tools the extension provides', () => {
     });
 
     it('wires the observations of the file tools to the registry, so the tool loop can take them', async () => {
-      await fs.writeFile(path.join(base, 'a.txt'), 'hello\n');
-
       const registry = createDefaultToolRegistry(guard(), files);
 
       expect(registry.takeObservations()).toEqual([]);
@@ -165,8 +163,6 @@ describe('the tools the extension provides', () => {
     });
 
     it('gives each registry its own record of what the model has seen, since each belongs to one generation', async () => {
-      await fs.writeFile(path.join(base, 'a.txt'), 'hello\n');
-
       const first = createDefaultToolRegistry(guard(), files);
       const second = createDefaultToolRegistry(guard(), files);
 

@@ -113,14 +113,12 @@ describe('RepositoryGuidanceCache', () => {
 
 function makeEntry(overrides: Partial<RepositoryGuidanceCacheEntry> = {}): RepositoryGuidanceCacheEntry {
   return {
-    source: 'AGENTS.md',
     sha: 'a'.repeat(64),
     analyzerVersion: '1',
     analyzerIdentity: 'test:model',
     analyzedAt: '2026-12-03T00:00:00.000Z',
     instructions: [
       {
-        source: 'AGENTS.md',
         instruction: 'Use repository conventions.',
       },
     ],

@@ -177,6 +177,8 @@ MCP tools participate independently in the tool permission system.
 
 Tool permissions and filesystem resource permissions are separate.
 
+Tools depend on `SecurityService`; the local `ToolAccessGuard` implementation independently resolves and classifies selected paths against the current VS Code window. Requests contain an operation and targets, never a caller-assigned boundary or required access level. Rust metadata requires authorization before execution; project check and test may use broader technical dependencies without authorizing every dependency separately. Native formatting also authorizes the selected package scope. Repository-controlled scripts are not sandboxed by this service.
+
 ### Tool Policies
 
 A tool policy is one of:

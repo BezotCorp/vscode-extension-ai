@@ -354,10 +354,13 @@ impl GeneratedDirectory {
     fn create_validation_directory(&self) -> Result<PathBuf, Box<dyn Error>> {
         let process_id = std::process::id();
 
-        let mut parent = self
-            .root
-            .parent()
-            .ok_or("generated directory has no parent")?;
+        let mut parent = if self.dependencies.is_empty() && self.root.is_dir() {
+            self.root.as_path()
+        } else {
+            self.root
+                .parent()
+                .ok_or("generated directory has no parent")?
+        };
 
         while !parent.is_dir() {
             parent = parent

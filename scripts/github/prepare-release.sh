@@ -47,48 +47,96 @@ git fetch origin main --tags
 
 MAIN_SHA=$(main_sha)
 
-# Recover a release that was already merged.
-PREVIOUS_SOURCE=$(./scripts/github/release-merge-source.sh "$MAIN_SHA")
-
-if [ -n "$PREVIOUS_SOURCE" ]; then
-  git checkout --detach "$MAIN_SHA"
-
-  validate_prepared_commit "$PREVIOUS_SOURCE" "$(git rev-parse HEAD^2)"
-
-  VERSION=$(version)
-  TAG_SHA=$(tag_commit "$VERSION")
-
-  if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" != "$MAIN_SHA" ]; then
-    echo "::error::Release tag points to an unexpected commit."
-    exit 1
-  fi
-
-  if [ -z "$TAG_SHA" ] || ! gh release view "v$VERSION" \
-      --repo "$REPO" --json isDraft,assets |
-      jq -e '.isDraft == false and (.assets | length) == 7' >/dev/null; then
-    output true "$VERSION" "$MAIN_SHA"
-  else
-    output false "$VERSION" "$MAIN_SHA"
-  fi
-
-  exit 0
-fi
-
-if [ "$MAIN_SHA" != "$SOURCE_SHA" ]; then
-  echo "::error::Main changed since the workflow was triggered."
-  exit 1
-fi
-
-git checkout -B main "$SOURCE_SHA"
-
+# Recover the versioning merge independently of publication.
+git checkout -B main "$MAIN_SHA"
+SOURCE_SHA="$MAIN_SHA"
 CURRENT_VERSION=$(version)
 
-# Never calculate another release while the declared version
-# has no corresponding publication tag.
-if [ -z "$(tag_commit "$CURRENT_VERSION")" ]; then
-  echo "::error::Current version has no publication tag."
-  exit 1
+ensure_version_tag() {
+  local release_version="$1"
+  local release_sha="$2"
+  local existing
+
+  existing=$(tag_commit "$release_version")
+
+  if [ -n "$existing" ]; then
+    [ "$existing" = "$release_sha" ]
+  else
+    git tag "v$release_version" "$release_sha"
+    git push origin "refs/tags/v$release_version"
+  fi
+}
+
+delivery_required() {
+  local release_version="$1"
+  local release_sha="$2"
+  local targets release error_file
+
+  targets=$(git show "$release_sha:.github/release-platforms.json" |
+    jq -ce '.include | map(.target) | sort')
+
+  error_file=$(mktemp)
+
+  if release=$(gh release view "v$release_version" \
+      --repo "$REPO" --json isDraft,assets 2>"$error_file"); then
+    rm -f "$error_file"
+
+    if jq -e '.isDraft' <<< "$release" >/dev/null; then
+      printf 'true\n'
+    elif jq -e --argjson targets "$targets" '
+      .isDraft == false
+      and (.assets | length) == ($targets | length)
+      and ([.assets[].name |
+        capture("@(?<target>[^@]+)\\.vsix$").target] |
+        sort) == $targets
+    ' <<< "$release" >/dev/null; then
+      printf 'false\n'
+    else
+      echo "::error::Unexpected assets in published GitHub Release." >&2
+      return 1
+    fi
+  elif grep -Eiq 'release not found|HTTP 404' "$error_file"; then
+    rm -f "$error_file"
+    printf 'true\n'
+  else
+    cat "$error_file" >&2
+    rm -f "$error_file"
+    return 1
+  fi
+}
+
+CURRENT_TAG_SHA=$(tag_commit "$CURRENT_VERSION")
+
+if [ -z "$CURRENT_TAG_SHA" ]; then
+  # Find the first-parent commit that introduced the declared version.
+  while read -r candidate; do
+    candidate_version=$(git show "$candidate:extension/package.json" |
+      jq -er .version)
+
+    if [ "$candidate_version" != "$CURRENT_VERSION" ]; then
+      break
+    fi
+
+    CURRENT_TAG_SHA="$candidate"
+  done < <(git rev-list --first-parent "$MAIN_SHA")
+
+  [ -n "$CURRENT_TAG_SHA" ]
+
+  PREVIOUS_SOURCE=$(./scripts/github/release-merge-source.sh \
+    "$CURRENT_TAG_SHA")
+
+  [ -n "$PREVIOUS_SOURCE" ]
+
+  validate_prepared_commit "$PREVIOUS_SOURCE" \
+    "$(git rev-parse "$CURRENT_TAG_SHA^2")"
+
+  ensure_version_tag "$CURRENT_VERSION" "$CURRENT_TAG_SHA"
 fi
+
+git merge-base --is-ancestor "$CURRENT_TAG_SHA" "$MAIN_SHA"
+
+[ "$(git show "$CURRENT_TAG_SHA:extension/package.json" |
+  jq -er .version)" = "$CURRENT_VERSION" ]
 
 REFERENCES=$(gh api --paginate \
   "repos/$REPO/git/matching-refs/heads/$BRANCH" \
@@ -115,7 +163,8 @@ if [ -z "$PREPARED_SHA" ] || [ "$PREPARED_SHA" = "$SOURCE_SHA" ]; then
   VERSION=$(version)
 
   if [ "$VERSION" = "$CURRENT_VERSION" ]; then
-    output false "$VERSION" "$SOURCE_SHA"
+    REQUIRED=$(delivery_required "$VERSION" "$CURRENT_TAG_SHA")
+    output "$REQUIRED" "$VERSION" "$CURRENT_TAG_SHA"
     exit 0
   fi
 
@@ -153,7 +202,10 @@ for _ in {1..16}; do
 
       [ "$(git rev-parse HEAD^2)" = "$PREPARED_SHA" ]
 
-      output true "$(version)" "$MAIN_SHA"
+      VERSION=$(version)
+      ensure_version_tag "$VERSION" "$MAIN_SHA"
+      REQUIRED=$(delivery_required "$VERSION" "$MAIN_SHA")
+      output "$REQUIRED" "$VERSION" "$MAIN_SHA"
       exit 0
     fi
   fi

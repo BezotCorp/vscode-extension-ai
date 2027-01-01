@@ -39,10 +39,8 @@ impl ReleaseAnalyzer {
 
             let commit = self.repository.commit(&revision)?;
 
-            // Le merge n'est pas un changement métier supplémentaire.
-            // Les commits qu'il a intégrés sont eux-mêmes présents dans
-            // l'historique retourné par rev-list.
-            if commit.is_merge() {
+            // The parents already carry integrated changes. Only merge-specific changes remain here.
+            if commit.is_merge() && commit.changes().is_empty() {
                 continue;
             }
 
@@ -91,7 +89,7 @@ impl ReleaseAnalyzer {
 
             let commit = self.repository.commit(&revision)?;
 
-            if commit.is_merge() {
+            if commit.is_merge() && commit.changes().is_empty() {
                 continue;
             }
 
@@ -172,29 +170,19 @@ impl ReleaseAnalyzer {
             return Ok(false);
         }
 
-        let Some(parent) = commit.parent() else {
-            return Ok(true);
-        };
-
         let parent_manifest = rename_source(commit, history.historical_manifest())
             .unwrap_or_else(|| history.historical_manifest().to_path_buf());
 
-        let Some(parent_content) = self.repository.show_file_at(parent, &parent_manifest)? else {
-            // Le manifeste n'existait pas avant ce commit :
-            // naissance réelle de l'unité.
-            return Ok(true);
-        };
+        for parent in commit.parents() {
+            if let Some(content) = self.repository.show_file_at(parent, &parent_manifest)?
+                && manifest::version(history.unit().kind(), &content)?.as_ref()
+                    == Some(history.unit().current_version())
+            {
+                return Ok(false);
+            }
+        }
 
-        let Some(parent_version) = manifest::version(history.unit().kind(), &parent_content)?
-        else {
-            // Le fichier existait, mais pas encore comme
-            // package/crate versionné.
-            return Ok(true);
-        };
-
-        // Si le parent avait une autre version, ce commit a
-        // introduit la version actuellement présente à HEAD.
-        Ok(parent_version != *history.unit().current_version())
+        Ok(true)
     }
 
     fn follow_manifest_renames(&mut self, commit: &Commit) {

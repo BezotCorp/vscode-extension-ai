@@ -10,10 +10,12 @@ import { McpClient } from '../../../src/mcp/mcp_client';
 import { McpManager } from '../../../src/mcp/mcp_manager';
 import { IDLE_CHECK_MS, IDLE_STOP_MS, RETRY_AFTER_FAILURE_MS } from '../../../src/mcp/mcp_manager_limits';
 import type { McpServerConfig } from '../../../src/mcp/mcp_server_config';
-import type { ToolAccessGuard } from '../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../src/tools/security_service';
 import { fakeVscode, openFolder } from '../../support/fake_vscode';
 
-const guard = { authorize: vi.fn(async (..._args: unknown[]) => undefined) } as unknown as ToolAccessGuard;
+const guard = {
+  authorize: vi.fn(async (..._args: unknown[]) => ({ revalidate: async () => undefined })),
+} as unknown as SecurityService;
 const fakeServer: McpServerConfig = { command: process.execPath, args: [path.join(__dirname, 'fake_mcp_server.cjs')] };
 
 let configs: Record<string, McpServerConfig>;
@@ -31,6 +33,27 @@ describe('McpManager', () => {
     vi.useRealTimers();
     manager.dispose();
     vi.restoreAllMocks();
+  });
+
+  describe('stopping while servers start', () => {
+    it('never offers a server that was stopped before it answered', async () => {
+      const pending = manager.createTools(guard);
+
+      manager.dispose();
+
+      expect(await pending).toEqual([]);
+    });
+
+    it('offers and starts nothing once deactivated, even a start already under way', async () => {
+      const start = vi.spyOn(McpClient, 'start');
+      const pending = manager.createTools(guard);
+
+      manager.deactivate();
+
+      expect(await pending).toEqual([]);
+      expect(await manager.createTools(guard)).toEqual([]);
+      expect(start).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('createTools', () => {

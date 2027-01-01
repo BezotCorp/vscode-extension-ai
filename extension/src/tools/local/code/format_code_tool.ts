@@ -3,12 +3,15 @@ import * as vscode from 'vscode';
 
 import { collectRepositoryContext } from '../../../context/repository_guidance';
 import { resolvePath, resourcePath } from '../../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '../..';
+import type { SecurityAuthorization, SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '../..';
 import { baseEnvironment } from '../../base_environment';
 import { toolFailure, toolSuccess } from '../../tool_result';
 import { runProcess } from '../process/run_process_common';
+import { authorizeCargoPlans } from './authorize_cargo_plans';
 import { type CargoContext, resolveCargoContext } from './cargo_metadata';
-import { isNodeSourcePath, type NodeContext, resolveNodeContext } from './node_project';
+import type { CodePathPlan } from './code_path_plan';
+import type { NodeContext } from './node_project';
+import { resolveCodePathPlan } from './resolve_code_path_plan';
 import { runNodeScript } from './run_node_script_common';
 
 const FORMAT_TIMEOUT_MS = 120_000;
@@ -47,11 +50,6 @@ type NodeGroup = {
 
 type FormatGroup = RustGroup | NodeGroup;
 
-type ResolutionFailure = {
-  status: 'failed';
-  message: string;
-};
-
 export class FormatCodeTool implements Tool {
   readonly id = 'format_code';
   readonly name = 'Format Code';
@@ -78,7 +76,7 @@ export class FormatCodeTool implements Tool {
     required: ['paths'],
   };
 
-  constructor(private readonly accessGuard: ToolAccessGuard) {}
+  constructor(private readonly accessGuard: SecurityService) {}
 
   async execute(input: unknown, context?: ToolExecutionContext): Promise<ToolExecutionResult> {
     const paths = readPaths(input);
@@ -92,10 +90,24 @@ export class FormatCodeTool implements Tool {
       });
     }
 
-    const repository = await collectRepositoryContext();
-    const repositoryFormatting = repository?.capabilities?.find(
-      (capability) => capability.kind === 'format' && capability.management === 'repository',
-    );
+    this.accessGuard.assertAvailable(this, 'inspect repository formatting', context?.signal);
+
+    const roots = await repositoryRoots(paths);
+    const repositories = await Promise.all((roots.length > 0 ? roots : [undefined]).map(collectRepositoryContext));
+    const repository = repositories[0];
+    const repositoryFormatting = repositories
+      .flatMap((candidate) => candidate?.capabilities ?? [])
+      .find((capability) => capability.kind === 'format' && capability.management === 'repository');
+
+    // One repository's workflow says nothing about another's.
+    if (repositoryFormatting && repositories.length > 1) {
+      return toolFailure('error', this.id, paths.join(', '), {
+        reason: 'mixed_repositories',
+        message: `The paths belong to several repositories (${roots.join(', ')}) and at least one manages its own formatting. Call format_code once per repository. Nothing was executed.`,
+        executed: false,
+        retryable: true,
+      });
+    }
 
     if (repositoryFormatting?.automation) {
       const requested = await resolveRequestedResources(paths);
@@ -147,21 +159,75 @@ export class FormatCodeTool implements Tool {
       };
     }
 
-    const requested: RequestedPath[] = [];
+    const plans: CodePathPlan[] = [];
 
     for (const inputPath of paths) {
-      const resolved = await this.resolveRequestedPath(inputPath, context?.signal);
+      const planned = await resolveCodePathPlan(inputPath);
 
-      if ('status' in resolved) {
+      if ('status' in planned) {
         return toolFailure('error', this.id, inputPath, {
           reason: 'project_detection_failed',
-          message: resolved.message,
+          message: planned.message,
           executed: false,
           retryable: true,
         });
       }
 
-      requested.push(resolved);
+      plans.push(planned);
+    }
+
+    const cargoAuthorization = await authorizeCargoPlans(
+      this.accessGuard,
+      this,
+      plans,
+      'determine the Rust formatting project',
+      'Cargo metadata may resolve dependencies and update the lockfile. The formatter and its package scope will be authorized separately.',
+      context?.signal,
+    );
+
+    const requested: RequestedPath[] = [];
+
+    for (const plan of plans) {
+      if (plan.kind === 'node') {
+        requested.push(plan);
+        continue;
+      }
+
+      if (!cargoAuthorization) {
+        throw new Error('Missing Cargo authorization.');
+      }
+
+      await cargoAuthorization.revalidate();
+      const cargo = await resolveCargoContext(plan.metadataDirectory, context?.signal);
+
+      if (cargo.status !== 'success') {
+        return toolFailure('error', this.id, plan.display, {
+          reason: 'project_detection_failed',
+          message:
+            plan.fallbackMessage ?? (cargo.status === 'cancelled' ? 'Project detection was cancelled.' : cargo.message),
+          executed: false,
+          retryable: true,
+        });
+      }
+
+      if (plan.packageRoot === undefined || path.relative(plan.packageRoot, cargo.context.package.root) !== '') {
+        const message = `Cargo selected the package at "${cargo.context.package.root}", which is not the one that was authorized.`;
+
+        return toolFailure('error', this.id, plan.display, {
+          reason: 'project_detection_failed',
+          message,
+          executed: false,
+          retryable: false,
+        });
+      }
+
+      requested.push({
+        kind: 'rust',
+        display: plan.display,
+        absolute: plan.absolute,
+        isDirectory: plan.isDirectory,
+        cargo: cargo.context,
+      });
     }
 
     const grouped = groupRequestedPaths(requested);
@@ -176,24 +242,27 @@ export class FormatCodeTool implements Tool {
     }
 
     const results: Array<Record<string, unknown>> = [];
+    const authorizations = new Map<FormatGroup, SecurityAuthorization>();
 
     for (const group of grouped.groups.values()) {
-      const boundaryRoot = group.kind === 'rust' ? group.cargo.workspaceRoot : group.node.workspaceRoot;
       const projectName = group.kind === 'rust' ? group.cargo.package.name : group.node.package.name;
+      const packageRoot = group.kind === 'rust' ? group.cargo.package.root : group.node.package.root;
 
-      await this.accessGuard.authorize(
+      const authorization = await this.accessGuard.authorize(
         {
           tool: this,
           action: `format code in ${projectName}`,
           actionLabel: `Format code in ${projectName}`,
-          resources: group.paths.map((requestedPath) => ({
-            path: requestedPath.absolute,
-            isDirectory: requestedPath.isDirectory,
-            boundary: {
-              kind: 'currentWindow' as const,
-              root: boundaryRoot,
-            },
-          })),
+          operation: 'project',
+          resources: [
+            { path: packageRoot, isDirectory: true },
+            ...group.paths
+              .filter((requestedPath) => requestedPath.absolute !== packageRoot)
+              .map((requestedPath) => ({
+                path: requestedPath.absolute,
+                isDirectory: requestedPath.isDirectory,
+              })),
+          ],
           detail:
             group.kind === 'rust'
               ? 'The Rust project formatter will modify source files in the selected Cargo package as required by the project formatter.'
@@ -201,7 +270,17 @@ export class FormatCodeTool implements Tool {
         },
         context?.signal,
       );
+      authorizations.set(group, authorization);
+    }
 
+    for (const group of grouped.groups.values()) {
+      const authorization = authorizations.get(group);
+
+      if (!authorization) {
+        throw new Error('Missing formatter authorization.');
+      }
+
+      await authorization.revalidate();
       const run =
         group.kind === 'rust'
           ? runRustFormatter(group.cargo, context?.signal)
@@ -244,118 +323,53 @@ export class FormatCodeTool implements Tool {
       details: { results },
     });
   }
+}
 
-  private async resolveRequestedPath(
-    inputPath: string,
-    signal?: AbortSignal,
-  ): Promise<RequestedPath | ResolutionFailure> {
+// The repository owning each path: the nearest directory with git metadata or declared hooks, else the window folder.
+async function repositoryRoots(paths: string[]): Promise<string[]> {
+  const roots = new Set<string>();
+
+  for (const inputPath of paths) {
     let resolved: Awaited<ReturnType<typeof resolvePath>>;
 
     try {
       resolved = await resolvePath(inputPath);
-    } catch (error) {
-      return {
-        status: 'failed',
-        message: error instanceof Error ? error.message : String(error),
-      };
+    } catch {
+      continue;
     }
 
     if (resolved.uri.scheme !== 'file') {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" is not backed by a local filesystem path.`,
-      };
+      continue;
     }
 
-    let stat: vscode.FileStat;
+    let found: string | undefined;
 
-    try {
-      stat = await vscode.workspace.fs.stat(resolved.uri);
-    } catch {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" does not exist or cannot be inspected.`,
-      };
-    }
-
-    const isDirectory = Boolean(stat.type & vscode.FileType.Directory);
-    const isFile = Boolean(stat.type & vscode.FileType.File);
-
-    if (!isDirectory && !isFile) {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" is neither a file nor a directory.`,
-      };
-    }
-
-    const absolute = path.normalize(resolved.uri.fsPath);
-    const display = resourcePath(resolved.uri);
-
-    if (isFile && path.extname(absolute).toLowerCase() === '.rs') {
-      const cargo = await resolveCargoContext(path.dirname(absolute), signal);
-
-      if (cargo.status !== 'success') {
-        return {
-          status: 'failed',
-          message: cargo.status === 'cancelled' ? 'Project detection was cancelled.' : cargo.message,
-        };
+    for (let current = resolved.uri.fsPath; found === undefined; current = path.dirname(current)) {
+      if ((await exists(path.join(current, '.git'))) || (await exists(path.join(current, '.githooks')))) {
+        found = current;
       }
 
-      return {
-        kind: 'rust',
-        display,
-        absolute,
-        isDirectory,
-        cargo: cargo.context,
-      };
-    }
-
-    if (isFile && !isNodeSourcePath(absolute)) {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" is not a supported Rust or Node source file.`,
-      };
-    }
-
-    const workspaceRoot = resolved.currentWindowRoot?.fsPath;
-
-    if (!workspaceRoot) {
-      return {
-        status: 'failed',
-        message: `"${inputPath}" is outside the current workspace, so its project boundary cannot be established safely.`,
-      };
-    }
-
-    const node = await resolveNodeContext(absolute, workspaceRoot);
-
-    if (node.status === 'success') {
-      return {
-        kind: 'node',
-        display,
-        absolute,
-        isDirectory,
-        node: node.context,
-      };
-    }
-
-    if (isDirectory) {
-      const cargo = await resolveCargoContext(absolute, signal);
-
-      if (cargo.status === 'success') {
-        return {
-          kind: 'rust',
-          display,
-          absolute,
-          isDirectory,
-          cargo: cargo.context,
-        };
+      if (path.dirname(current) === current) {
+        break;
       }
     }
 
-    return {
-      status: 'failed',
-      message: node.message,
-    };
+    const owner = found ?? resolved.currentWindowRoot?.fsPath;
+
+    if (owner !== undefined) {
+      roots.add(owner);
+    }
+  }
+
+  return [...roots];
+}
+
+async function exists(fsPath: string): Promise<boolean> {
+  try {
+    await vscode.workspace.fs.stat(vscode.Uri.file(fsPath));
+    return true;
+  } catch {
+    return false;
   }
 }
 

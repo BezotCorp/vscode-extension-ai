@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
-source "$ROOT/scripts/common/install-standardizer.sh"
+source "$ROOT/scripts/common/install-tool.sh"
 
 DIRECTORY="${CARGO_HOME:-$HOME/.cargo}/bin"
 
@@ -33,7 +33,7 @@ install_latest_standardizer() (
       ;;
   esac
 
-  standardizer_install_latest "$system" "$architecture" "$DIRECTORY"
+  tool_install "$system" "$architecture" "$DIRECTORY" standardizer BezotCorp/standardizer
 )
 
 set +e

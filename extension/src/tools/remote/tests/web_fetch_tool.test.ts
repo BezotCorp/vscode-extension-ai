@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('vscode', () => ({}));
 vi.mock('../../../i18n', () => ({
@@ -7,13 +7,17 @@ vi.mock('../../../i18n', () => ({
 
 import { PermissionError } from '../../../permissions';
 import { MAX_FILE_CHARS } from '../../../workspace';
-import type { ToolAccessGuard } from '../../tool_access_guard';
+import type { SecurityService } from '../../security_service';
 import { MAX_BODY_BYTES } from '../web_fetch_limits';
 import { WebFetchTool } from '../web_fetch_tool';
 
-const guard = { authorize: vi.fn(async (..._args: unknown[]) => undefined) };
-const fetchMock = vi.fn();
-const tool = () => new WebFetchTool(guard as unknown as ToolAccessGuard);
+const authorization = { revalidate: async () => undefined };
+const guard = { authorize: vi.fn(async (..._args: unknown[]) => authorization) };
+const { fetchMock, lookup } = vi.hoisted(() => ({ fetchMock: vi.fn(), lookup: vi.fn() }));
+
+vi.mock('node:dns/promises', () => ({ lookup }));
+vi.mock('../send_request', () => ({ sendRequest: fetchMock }));
+const tool = () => new WebFetchTool(guard as unknown as SecurityService);
 const request = () =>
   guard.authorize.mock.calls[0]?.[0] as {
     action: string;
@@ -34,12 +38,10 @@ function networkError(code: string, message = 'fetch failed'): Error {
 describe('WebFetchTool', () => {
   beforeEach(() => {
     guard.authorize.mockReset();
+    guard.authorize.mockImplementation(async () => authorization);
     fetchMock.mockReset();
-    vi.stubGlobal('fetch', fetchMock);
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
+    lookup.mockReset();
+    lookup.mockResolvedValue([{ address: '93.184.216.34', family: 4 }]);
   });
 
   describe('what it refuses before asking', () => {
@@ -130,6 +132,18 @@ describe('WebFetchTool', () => {
       }
     });
 
+    it('asks again, with a warning, when a public name points to a local address', async () => {
+      lookup.mockResolvedValue([{ address: '127.0.0.1', family: 4 }]);
+      guard.authorize
+        .mockImplementationOnce(async () => authorization)
+        .mockRejectedValueOnce(new PermissionError('user_refused', 'user_refused', 'no'));
+
+      await expect(tool().execute({ url: 'https://example.com' })).rejects.toBeInstanceOf(PermissionError);
+
+      expect(guard.authorize.mock.calls[1]?.[0]).toMatchObject({ mustAsk: true, warning: expect.any(String) });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it('sends nothing when the guard refuses', async () => {
       guard.authorize.mockRejectedValueOnce(new PermissionError('user_refused', 'user_refused', 'no'));
 
@@ -147,7 +161,7 @@ describe('WebFetchTool', () => {
       const [url, options] = fetchMock.mock.calls[0] ?? [];
 
       expect(String(url)).toBe('https://example.com/x');
-      expect(options).toMatchObject({ method: 'GET', redirect: 'manual', body: undefined });
+      expect(options).toMatchObject({ method: 'GET', body: undefined });
       expect(options.signal).toBeInstanceOf(AbortSignal);
     });
 

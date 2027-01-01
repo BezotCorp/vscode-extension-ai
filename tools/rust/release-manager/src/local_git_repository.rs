@@ -55,14 +55,6 @@ impl LocalGitRepository {
         Ok(Some(url))
     }
 
-    pub(crate) fn resolve_origin_revision(&self, revision: &str) -> Result<String> {
-        let Some(branch) = revision.strip_prefix("refs/heads/") else {
-            return self.resolve_revision(revision);
-        };
-
-        self.resolve_revision(&format!("refs/remotes/origin/{branch}",))
-    }
-
     pub(crate) fn resolve_revision(&self, revision: &str) -> Result<String> {
         let expression = format!("{revision}^{{commit}}");
 
@@ -90,11 +82,11 @@ impl LocalGitRepository {
     }
 
     pub(crate) fn head_files(&self, revision: &str) -> Result<Vec<PathBuf>> {
-        let output = self.git(&["ls-tree", "-r", "--name-only", revision])?;
+        let output = self.git(&["ls-tree", "-r", "-z", "--name-only", revision])?;
 
         Ok(output
-            .lines()
-            .filter(|line| !line.is_empty())
+            .split('\0')
+            .filter(|name| !name.is_empty())
             .map(PathBuf::from)
             .collect())
     }
@@ -118,19 +110,24 @@ impl LocalGitRepository {
     }
 
     pub(crate) fn show_file_at(&self, revision: &str, path: &Path) -> Result<Option<String>> {
-        let specification = format!("{revision}:{}", path.to_string_lossy(),);
+        let name = path
+            .to_str()
+            .ok_or_else(|| invalid("Git path is not UTF-8"))?;
+        let entries = self.git(&[
+            "--literal-pathspecs",
+            "ls-tree",
+            "-z",
+            "--full-tree",
+            revision,
+            "--",
+            name,
+        ])?;
 
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(["show", &specification])
-            .output()?;
-
-        if !output.status.success() {
+        if entries.is_empty() {
             return Ok(None);
         }
 
-        Ok(Some(String::from_utf8(output.stdout)?))
+        Ok(Some(self.git(&["show", &format!("{revision}:{name}")])?))
     }
 
     pub(crate) fn commit(&self, revision: &str) -> Result<Commit> {
@@ -160,7 +157,18 @@ impl LocalGitRepository {
         let body = fields.next().unwrap_or_default().trim().to_owned();
 
         let changes = if parents.len() > 1 {
-            Vec::new()
+            self.git(&[
+                "diff-tree",
+                "--cc",
+                "--no-commit-id",
+                "--name-only",
+                "-z",
+                "-r",
+                &sha,
+            ])?
+            .split_terminator('\0')
+            .map(|name| FileChange::Changed(PathBuf::from(name)))
+            .collect()
         } else {
             self.commit_changes(&sha, parents.first().map(String::as_str))?
         };
@@ -189,6 +197,7 @@ impl LocalGitRepository {
                 "diff-tree",
                 "--no-commit-id",
                 "--name-status",
+                "-z",
                 "-r",
                 "-M",
                 parent,
@@ -200,6 +209,7 @@ impl LocalGitRepository {
                 "--root",
                 "--no-commit-id",
                 "--name-status",
+                "-z",
                 "-r",
                 "-M",
                 commit,
@@ -243,39 +253,29 @@ fn parse_revisions(content: &str) -> Vec<String> {
 fn parse_changes(content: &str) -> Result<Vec<FileChange>> {
     let mut changes = Vec::new();
 
-    for line in content
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-    {
-        let mut fields = line.split('\t');
+    let mut fields = content.split_terminator('\0');
 
-        let status = fields
-            .next()
-            .ok_or_else(|| invalid("Missing Git change status"))?;
-
-        if status.starts_with('R') {
-            let old = fields
-                .next()
-                .ok_or_else(|| invalid("Missing rename source"))?;
-
-            let new = fields
-                .next()
-                .ok_or_else(|| invalid("Missing rename destination"))?;
-
-            changes.push(FileChange::Renamed {
-                old: PathBuf::from(old),
-                new: PathBuf::from(new),
-            });
-
-            continue;
-        }
-
+    while let Some(status) = fields.next() {
         let path = fields
             .next()
             .ok_or_else(|| invalid("Missing changed path"))?;
 
-        changes.push(FileChange::Changed(PathBuf::from(path)));
+        if status.starts_with('R') || status.starts_with('C') {
+            let new = fields
+                .next()
+                .ok_or_else(|| invalid("Missing destination"))?;
+
+            if status.starts_with('R') {
+                changes.push(FileChange::Renamed {
+                    old: PathBuf::from(path),
+                    new: PathBuf::from(new),
+                });
+            } else {
+                changes.push(FileChange::Changed(PathBuf::from(new)));
+            }
+        } else {
+            changes.push(FileChange::Changed(PathBuf::from(path)));
+        }
     }
 
     Ok(changes)

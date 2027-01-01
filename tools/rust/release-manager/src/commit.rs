@@ -42,8 +42,8 @@ impl Commit {
         &self.changes
     }
 
-    pub(crate) fn parent(&self) -> Option<&str> {
-        self.parents.first().map(String::as_str)
+    pub(crate) fn parents(&self) -> &[String] {
+        &self.parents
     }
 
     pub(crate) fn is_merge(&self) -> bool {

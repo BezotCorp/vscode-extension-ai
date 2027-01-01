@@ -1,36 +1,39 @@
 import * as vscode from 'vscode';
 import { t } from '../i18n';
-import type { Tool, ToolAccessGuard } from '../tools';
-import type { McpServerConfig, McpServerEntry, McpToolDescriptor } from '.';
-import { McpClient } from './mcp_client';
-import { IDLE_CHECK_MS, IDLE_STOP_MS, RETRY_AFTER_FAILURE_MS, STARTUP_WAIT_MS } from './mcp_manager_limits';
-import type { McpStartFailure } from './mcp_start_failure';
+import type { SecurityService, Tool } from '../tools';
+import type { McpServerConfig, McpToolDescriptor } from '.';
+import { IDLE_CHECK_MS, IDLE_STOP_MS, STARTUP_WAIT_MS } from './mcp_manager_limits';
+import { McpServer } from './mcp_server';
 import { McpTool, mcpToolId } from './mcp_tool';
 
 export class McpManager {
-  private readonly servers = new Map<string, McpServerEntry>();
-  private readonly starting = new Map<string, Promise<void>>();
-  private readonly failures = new Map<string, McpStartFailure>();
+  private readonly servers = new Map<string, McpServer>();
   private idleTimer: NodeJS.Timeout | undefined;
+  private deactivated = false;
 
   constructor(private readonly getServerConfigs: () => Record<string, McpServerConfig>) {}
 
   // Starts configured servers on demand, discovers their tools and wraps them as permission-checked tools.
-  async createTools(accessGuard: ToolAccessGuard, signal?: AbortSignal): Promise<Tool[]> {
+  async createTools(accessGuard: SecurityService, signal?: AbortSignal): Promise<Tool[]> {
     if (!(await this.ensureServers(signal))) {
       return [];
     }
 
     const usedIds = new Set<string>();
-    const now = Date.now();
 
-    return [...this.servers.entries()].flatMap(([serverName, entry]) => {
-      entry.lastUsed = now;
+    return [...this.servers.values()].flatMap((server) => {
+      const running = server.running;
 
-      return entry.tools.map((info) => {
-        const id = uniqueId(mcpToolId(serverName, info.name), usedIds);
+      if (!running) {
+        return [];
+      }
 
-        return new McpTool(serverName, info, entry.client, accessGuard, id);
+      server.use();
+
+      return running.tools.map((info) => {
+        const id = uniqueId(mcpToolId(server.name, info.name), usedIds);
+
+        return new McpTool(server.name, info, running.client, accessGuard, id);
       });
     });
   }
@@ -41,8 +44,8 @@ export class McpManager {
       return [];
     }
 
-    return [...this.servers.entries()].flatMap(([server, entry]) =>
-      entry.tools.map((info) => ({
+    return [...this.servers.values()].flatMap(({ name: server, running }) =>
+      (running?.tools ?? []).map((info) => ({
         permissionKey: `mcp__${server}__${info.name}`,
         server,
         name: info.name,
@@ -54,6 +57,10 @@ export class McpManager {
   // Starts the configured servers that are not running. False when the workspace is not trusted: servers are
   // programs from the user's settings, but they would run with the folder's files and cwd.
   private async ensureServers(signal?: AbortSignal): Promise<boolean> {
+    if (this.deactivated) {
+      return false;
+    }
+
     if (!vscode.workspace.isTrusted) {
       this.dispose();
       return false;
@@ -64,61 +71,76 @@ export class McpManager {
     this.sync(configs);
 
     for (const [name, config] of Object.entries(configs)) {
-      if (!this.servers.has(name) && !this.starting.has(name) && this.canTryStart(name, config)) {
-        this.starting.set(
-          name,
-          this.startServer(name, config).finally(() => this.starting.delete(name)),
-        );
+      const known = this.servers.get(name);
+
+      if (!known || known.canBeReplaced) {
+        this.servers.set(name, this.startServer(name, config, known));
       }
     }
 
-    await waitFor([...this.starting.values()], STARTUP_WAIT_MS, signal);
-    await Promise.all([...this.servers.entries()].map(([name, entry]) => this.refreshTools(name, entry)));
+    await waitFor(
+      [...this.servers.values()].map((server) => server.ready),
+      STARTUP_WAIT_MS,
+      signal,
+    );
+    await Promise.all([...this.servers.values()].map((server) => server.refreshTools()));
 
     this.watchIdleServers();
 
-    return true;
+    return !this.deactivated && vscode.workspace.isTrusted;
   }
 
   // Stops servers that were removed, changed or have exited. Called before each use and when settings change.
   sync(configs: Record<string, McpServerConfig> = this.getServerConfigs()): void {
-    for (const [name, entry] of [...this.servers.entries()]) {
+    for (const [name, server] of [...this.servers.entries()]) {
       const config = configs[name];
 
-      if (!config || entry.client.isClosed || JSON.stringify(config) !== entry.configKey) {
-        entry.client.dispose();
-        this.servers.delete(name);
+      if (!config || server.hasExited || JSON.stringify(config) !== server.configKey) {
+        this.remove(name, server);
       }
     }
   }
 
+  // Stops every server, including those still starting. Failures are remembered, so they are not repeated at once.
   dispose(): void {
     if (this.idleTimer) {
       clearInterval(this.idleTimer);
       this.idleTimer = undefined;
     }
 
-    for (const entry of this.servers.values()) {
-      entry.client.dispose();
+    for (const [name, server] of [...this.servers.entries()]) {
+      if (!server.hasFailed) {
+        this.remove(name, server);
+      }
     }
+  }
 
-    this.servers.clear();
+  // The end of the extension: nothing is started afterwards.
+  deactivate(): void {
+    this.deactivated = true;
+    this.dispose();
+  }
+
+  private remove(name: string, server: McpServer): void {
+    server.stop();
+    this.servers.delete(name);
   }
 
   private watchIdleServers(): void {
-    if (this.idleTimer || this.servers.size === 0) {
+    if (this.idleTimer || this.servers.size === 0 || this.deactivated) {
       return;
     }
 
     this.idleTimer = setInterval(() => {
-      for (const [name, entry] of [...this.servers.entries()]) {
-        if (Date.now() - entry.lastUsed > IDLE_STOP_MS) {
-          entry.client.dispose();
-          this.servers.delete(name);
+      const now = Date.now();
+
+      for (const [name, server] of [...this.servers.entries()]) {
+        if (server.idleSince(now) > IDLE_STOP_MS) {
+          this.remove(name, server);
         }
       }
 
-      if (this.servers.size === 0 && this.idleTimer) {
+      if ([...this.servers.values()].every((server) => server.hasFailed) && this.idleTimer) {
         clearInterval(this.idleTimer);
         this.idleTimer = undefined;
       }
@@ -126,71 +148,22 @@ export class McpManager {
     this.idleTimer.unref();
   }
 
-  // A server that just failed with the same configuration is not relaunched at every message.
-  private canTryStart(name: string, config: McpServerConfig): boolean {
-    const failure = this.failures.get(name);
-
-    return !failure || failure.configKey !== JSON.stringify(config) || Date.now() - failure.at > RETRY_AFTER_FAILURE_MS;
-  }
-
-  private async refreshTools(name: string, entry: McpServerEntry): Promise<void> {
-    if (!entry.client.hasStaleTools) {
-      return;
-    }
-
-    try {
-      entry.tools = await entry.client.listTools();
-    } catch (error) {
-      console.error(`BezotCorp AI: could not refresh the tools of MCP server "${name}": ${String(error)}`);
-    }
-  }
-
-  private async startServer(name: string, config: McpServerConfig): Promise<void> {
+  private startServer(name: string, config: McpServerConfig, previous: McpServer | undefined): McpServer {
     const configKey = JSON.stringify(config);
+    const repeated = previous?.configKey === configKey;
 
-    // "/" separates server and tool in permission scopes, "__" in rule names.
-    if (name.includes('/') || name.includes('__') || !config.command) {
-      this.reportFailure(name, configKey, 'its name contains "/" or "__", or it has no command');
-      return;
-    }
+    return new McpServer(
+      name,
+      config,
+      () => vscode.workspace.isTrusted && JSON.stringify(this.getServerConfigs()[name]) === configKey,
+      (reason) => {
+        console.error(`BezotCorp AI: MCP server "${name}" failed to start: ${reason}`);
 
-    try {
-      const client = await McpClient.start(config);
-
-      try {
-        const tools = await client.listTools();
-
-        // The settings may have changed while the server was starting.
-        if (JSON.stringify(this.getServerConfigs()[name]) !== configKey) {
-          client.dispose();
-          return;
+        if (!repeated) {
+          void vscode.window.showWarningMessage(t('notify.mcpFailed', { name, reason }));
         }
-
-        this.failures.delete(name);
-        this.servers.set(name, {
-          configKey,
-          client,
-          tools,
-          lastUsed: Date.now(),
-        });
-      } catch (error) {
-        client.dispose();
-        throw error;
-      }
-    } catch (error) {
-      this.reportFailure(name, configKey, error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  private reportFailure(name: string, configKey: string, reason: string): void {
-    const repeated = this.failures.get(name)?.configKey === configKey;
-
-    this.failures.set(name, { configKey, at: Date.now() });
-    console.error(`BezotCorp AI: MCP server "${name}" failed to start: ${reason}`);
-
-    if (!repeated) {
-      void vscode.window.showWarningMessage(t('notify.mcpFailed', { name, reason }));
-    }
+      },
+    );
   }
 }
 

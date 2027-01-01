@@ -1,10 +1,12 @@
 import { t } from '../../i18n';
-import { networkEffect, sanitizeForPrompt } from '../../permissions';
+import { networkEffect, PermissionError, type PermissionRequest, sanitizeForPrompt } from '../../permissions';
 import { truncateText } from '../../workspace';
-import type { Tool, ToolAccessGuard, ToolExecutionContext, ToolExecutionResult } from '..';
+import type { SecurityService, Tool, ToolExecutionContext, ToolExecutionResult } from '..';
 import { describeContent, readStringArg } from '../tool_input';
 import { toolFailure, toolSuccess } from '../tool_result';
 import type { Decoding } from './decoding';
+import { isLocalAddress, isLocalOrPrivateHost, type NetworkAddress, resolveDestination } from './network_destination';
+import { sendRequest } from './send_request';
 import { NOT_DELIVERED_CODES } from './web_fetch_error_codes';
 import { MAX_BODY_BYTES, TIMEOUT_MS } from './web_fetch_limits';
 import { ALLOWED_METHODS, SAFE_METHODS } from './web_fetch_methods';
@@ -33,7 +35,7 @@ export class WebFetchTool implements Tool {
     required: ['url'],
   };
 
-  constructor(private readonly accessGuard: ToolAccessGuard) {}
+  constructor(private readonly accessGuard: SecurityService) {}
 
   async execute(input: unknown, context?: ToolExecutionContext): Promise<ToolExecutionResult> {
     const rawUrl = readStringArg(input, 'url') ?? '';
@@ -66,42 +68,95 @@ export class WebFetchTool implements Tool {
     }
 
     const resource = `${method} ${url.href}`;
+    const announcedLocal = isLocalOrPrivateHost(url.hostname);
+    const permission: PermissionRequest = {
+      tool: this,
+      action: `send a ${method} request to ${sanitizeForPrompt(url.host)}`,
+      actionLabel: t('action.web.request', {
+        method,
+        host: sanitizeForPrompt(url.host),
+      }),
+      resources: [],
+      operation: 'tool',
+      // A refusal covers every method to that server.
+      effects: [networkEffect(url.hostname.toLowerCase())],
+      detail: [
+        `${method} ${url.origin}${url.pathname}`,
+        bodyText ? t('detail.body', { content: describeContent(bodyText) }) : undefined,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      warning: announcedLocal ? t('warning.privateNetwork') : undefined,
+    };
+    const authorization = await this.accessGuard.authorize(permission, context?.signal);
+    let addresses: NetworkAddress[];
+    const dnsTimeout = AbortSignal.timeout(TIMEOUT_MS);
+    const dnsSignal = context?.signal ? AbortSignal.any([context.signal, dnsTimeout]) : dnsTimeout;
+    const dnsStartedAt = Date.now();
 
-    await this.accessGuard.authorize(
-      {
-        tool: this,
-        action: `send a ${method} request to ${sanitizeForPrompt(url.host)}`,
-        actionLabel: t('action.web.request', {
-          method,
-          host: sanitizeForPrompt(url.host),
-        }),
-        resources: [],
-        // A refusal covers every method to that server.
-        effects: [networkEffect(url.hostname.toLowerCase())],
-        detail: [
-          `${method} ${url.origin}${url.pathname}`,
-          bodyText ? t('detail.body', { content: describeContent(bodyText) }) : undefined,
-        ]
-          .filter(Boolean)
-          .join('\n'),
-        warning: isLocalOrPrivateHost(url.hostname) ? t('warning.privateNetwork') : undefined,
-      },
-      context?.signal,
-    );
+    try {
+      await authorization.revalidate();
+      addresses = await resolveDestination(url.hostname, dnsSignal);
+      dnsSignal.throwIfAborted();
+
+      if (addresses.length === 0) {
+        throw new Error('No address was returned for the requested host.');
+      }
+    } catch (error) {
+      if (error instanceof PermissionError) {
+        throw error;
+      }
+
+      const cancelled = context?.signal?.aborted === true;
+
+      return toolFailure(cancelled ? 'cancelled' : 'error', this.id, resource, {
+        reason: cancelled ? 'cancelled_by_user' : dnsTimeout.aborted ? 'timeout' : 'network_error',
+        message: 'DNS preparation did not complete. No HTTP request was sent.',
+        executed: false,
+        retryable: !cancelled,
+        details: { cause: error instanceof Error ? error.message : String(error) },
+      });
+    }
+
+    // A public-looking name that leads to this machine or its network is not what was allowed: whatever the settings
+    // and the mode, the user decides again, knowing where it goes.
+    const dnsElapsed = Date.now() - dnsStartedAt;
+    let finalAuthorization = authorization;
+    const reached = announcedLocal ? undefined : addresses.find(({ address }) => isLocalAddress(address));
+
+    if (reached) {
+      const confirmed = await this.accessGuard.authorize(
+        {
+          ...permission,
+          detail: `${permission.detail}\n${url.hostname} -> ${reached.address}`,
+          warning: t('warning.privateNetwork'),
+          mustAsk: true,
+        },
+        context?.signal,
+      );
+
+      finalAuthorization = confirmed;
+    }
+
+    await finalAuthorization.revalidate();
 
     const startedAt = Date.now();
-    const timeout = AbortSignal.timeout(TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(Math.max(0, TIMEOUT_MS - dnsElapsed));
     const signal = context?.signal ? AbortSignal.any([context.signal, timeout]) : timeout;
 
     let response: Response;
 
     try {
-      response = await fetch(url, {
-        method,
-        body: safe ? undefined : bodyText,
-        redirect: 'manual',
-        signal,
-      });
+      if (signal.aborted || dnsElapsed >= TIMEOUT_MS) {
+        return toolFailure(context?.signal?.aborted ? 'cancelled' : 'error', this.id, resource, {
+          reason: context?.signal?.aborted ? 'cancelled_by_user' : 'timeout',
+          message: 'The request was stopped before the HTTP connection started.',
+          executed: false,
+          retryable: !context?.signal?.aborted,
+        });
+      }
+
+      response = await sendRequest(url, { method, body: safe ? undefined : bodyText, signal, addresses });
     } catch (error) {
       return this.requestFailure(error, resource, safe, context?.signal, timeout);
     }
@@ -339,31 +394,4 @@ function charsetOf(contentType: string | undefined): string {
   } catch {
     return 'utf-8';
   }
-}
-
-// Loopback, link-local (cloud metadata), private ranges and local names: services that were never meant to be public.
-function isLocalOrPrivateHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
-    return true;
-  }
-
-  const octets = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
-
-  if (octets) {
-    const [first, second] = [Number(octets[1]), Number(octets[2])];
-
-    return (
-      first === 0 ||
-      first === 10 ||
-      first === 127 ||
-      (first === 169 && second === 254) ||
-      (first === 172 && second >= 16 && second <= 31) ||
-      (first === 192 && second === 168)
-    );
-  }
-
-  // IPv6 literals only: a name such as "fcdn.example.com" is not a unique-local address.
-  return host.includes(':') && (host === '::1' || host === '::' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host));
 }

@@ -1,5 +1,4 @@
 import * as fs from 'node:fs/promises';
-import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -11,15 +10,16 @@ import { FileToolServices } from '../../../../../src/tools/local/filesystem/file
 import { FileVersionTracker } from '../../../../../src/tools/local/filesystem/file_version_tracker';
 import { ReadFileTool } from '../../../../../src/tools/local/filesystem/read_file_tool';
 import { UpdateFileTool } from '../../../../../src/tools/local/filesystem/update_file_tool';
-import type { ToolAccessGuard } from '../../../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../../../src/tools/security_service';
 import type { ToolExecutionResult } from '../../../../../src/tools/tool_execution_result';
 import { sha256Hex } from '../../../../../src/workspace';
 import { FakeUri, fakeVscode, openFolder } from '../../../../support/fake_vscode';
+import { prepareTestEnvironment } from '../../../../support/test_environment';
 
 const guard = {
-  assertReadable: async () => undefined,
-  assertPath: async () => undefined,
-} as unknown as ToolAccessGuard;
+  assertReadable: async () => ({ revalidate: async () => undefined }),
+  assertPath: async () => ({ revalidate: async () => undefined }),
+} as unknown as SecurityService;
 
 let folder: string;
 let storage: string;
@@ -40,12 +40,10 @@ const onDisk = (name: string) => fs.readFile(path.join(folder, name), 'utf8');
 
 describe('file tools across generations', () => {
   beforeEach(async () => {
-    const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-tools-')));
+    const base = await prepareTestEnvironment('filesystem', 'file-flow');
 
     folder = path.join(base, 'ws');
     storage = path.join(base, 'storage');
-    await fs.mkdir(folder);
-    await fs.writeFile(path.join(folder, 'update-me.txt'), 'alpha\nbeta\ngamma\n');
     openFolder(folder);
     services = new FileToolServices(storage);
   });
@@ -161,13 +159,6 @@ describe('file tools across generations', () => {
   });
 
   describe('partial views', () => {
-    beforeEach(async () => {
-      await fs.writeFile(
-        path.join(folder, 'long.txt'),
-        Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join('\n'),
-      );
-    });
-
     it('allows a local edit inside the part that was read', async () => {
       const { read, update } = generation();
 
@@ -329,9 +320,6 @@ describe('file tools across generations', () => {
     it('refuses a directory, and a missing or binary file', async () => {
       const { read, update } = generation();
 
-      await fs.mkdir(path.join(folder, 'dir'));
-      await fs.writeFile(path.join(folder, 'bin.dat'), Buffer.from([1, 2, 0, 3]));
-
       expect(await update.execute({ path: 'dir', old_text: 'a', new_text: 'b' })).toMatchObject({
         reason: 'is_a_directory',
       });
@@ -418,15 +406,27 @@ describe('file tools across generations', () => {
       expect(await onDisk('update-me.txt')).toBe(original);
     });
 
-    it('restores the original when what was written is not what was intended', async () => {
+    it('restores the original when only the beginning of the new content was written', async () => {
       const real = fakeVscode.workspace.fs.writeFile;
 
-      vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file) =>
-        real(file, new TextEncoder().encode('corrupted')),
+      vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file, content) =>
+        real(file, content.subarray(0, 4)),
       );
 
       expect(await readThenEdit()).toMatchObject({ reason: 'integrity_check_failed', executed: true, retryable: true });
       expect(await onDisk('update-me.txt')).toBe(original);
+    });
+
+    it('keeps what someone else wrote right after the write, and keeps the safety copy', async () => {
+      const real = fakeVscode.workspace.fs.writeFile;
+
+      vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file) =>
+        real(file, new TextEncoder().encode('written by someone else')),
+      );
+
+      expect(await readThenEdit()).toMatchObject({ reason: 'changed_after_write', executed: true, retryable: false });
+      expect(await onDisk('update-me.txt')).toBe('written by someone else');
+      expect(fakeVscode.window.messages).toContain('notify.writeNotRestored');
     });
 
     it('tells the user where the safety copy is, and the model not to write again, when the original cannot be restored', async () => {

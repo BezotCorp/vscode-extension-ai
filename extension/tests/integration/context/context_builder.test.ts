@@ -1,4 +1,8 @@
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { prepareTestEnvironment } from '../../support/test_environment';
 
 const host = vi.hoisted(() => ({ editor: undefined as unknown }));
 
@@ -73,6 +77,32 @@ describe('buildAiContext', () => {
 
     expect(file).toEqual({ path: '/w/.env', languageId: 'typescript', withheld: 'protected' });
     expect(file).not.toHaveProperty('content');
+  });
+
+  it('withholds the protected buffer after the human opens a directory alias', async () => {
+    const systemEnvironment = await prepareTestEnvironment('filesystem', 'editor-protection');
+
+    try {
+      const humanAlias = path.join(systemEnvironment, 'alias');
+
+      await fs.symlink(
+        path.join(systemEnvironment, '.ssh'),
+        humanAlias,
+        process.platform === 'win32' ? 'junction' : 'dir',
+      );
+
+      const humanPath = path.join(humanAlias, 'document.txt');
+
+      host.editor = editor(humanPath, 'synthetic protected document');
+
+      expect((await buildAiContext()).editor.activeFile).toEqual({
+        path: humanPath,
+        languageId: 'typescript',
+        withheld: 'protected',
+      });
+    } finally {
+      await fs.rm(systemEnvironment, { recursive: true, force: true });
+    }
   });
 
   it('ignores an unsaved new file, and a file that is not on the local filesystem', async () => {

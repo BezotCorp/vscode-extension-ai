@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 
-import { isProtectedResource } from '../permissions';
+import { isProtectedLocalDocument } from '../permissions/protected_resources';
 import { truncateContent } from '../workspace';
 import type { AiContext, ContextFile, RepositoryContext } from '.';
 
@@ -35,5 +35,5 @@ function documentToContextFile(document: vscode.TextDocument): ContextFile {
 }
 
 function isProtected(fsPath: string): boolean {
-  return isProtectedResource(fsPath) !== undefined;
+  return isProtectedLocalDocument(fsPath) !== undefined;
 }

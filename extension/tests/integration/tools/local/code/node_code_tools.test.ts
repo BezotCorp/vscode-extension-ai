@@ -7,16 +7,16 @@ vi.mock('vscode', async () => (await import('../../../../support/fake_vscode')).
 
 import { CheckCodeTool } from '../../../../../src/tools/local/code/check_code_tool';
 import { TestCodeTool } from '../../../../../src/tools/local/code/test_code_tool';
-import type { ToolAccessGuard } from '../../../../../src/tools/tool_access_guard';
+import type { SecurityService } from '../../../../../src/tools/security_service';
 import type { ToolExecutionResult } from '../../../../../src/tools/tool_execution_result';
 import { openFolder } from '../../../../support/fake_vscode';
 import { createFakeManager } from './support/fake_manager_common';
 
 const guard = {
-  authorize: vi.fn(async (..._args: unknown[]) => undefined),
+  authorize: vi.fn(async (..._args: unknown[]) => ({ revalidate: async () => undefined })),
 };
 
-const asGuard = () => guard as unknown as ToolAccessGuard;
+const asGuard = () => guard as unknown as SecurityService;
 
 let base: string;
 

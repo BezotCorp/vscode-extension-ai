@@ -50,7 +50,7 @@ export class WriteFilePipeline {
     const finished: StateMachineRecord<WriteFileState>[] = [];
 
     for (const record of this.machine.claimInterrupted()) {
-      finished.push(await this.drive(record.id));
+      finished.push(await this.drive(record.id, true));
     }
 
     return finished;
@@ -60,7 +60,7 @@ export class WriteFilePipeline {
     this.database.close();
   }
 
-  private async drive(id: string): Promise<StateMachineRecord<WriteFileState>> {
+  private async drive(id: string, interrupted = false): Promise<StateMachineRecord<WriteFileState>> {
     for (;;) {
       const record = this.require(id);
 
@@ -82,7 +82,7 @@ export class WriteFilePipeline {
           break;
 
         case 'write_pending':
-          await this.write(record);
+          await this.write(record, interrupted);
           break;
 
         case 'update_done':
@@ -219,17 +219,26 @@ export class WriteFilePipeline {
     }
   }
 
-  private async write(record: StateMachineRecord<WriteFileState>): Promise<void> {
+  private async write(record: StateMachineRecord<WriteFileState>, interrupted: boolean): Promise<void> {
     const data = record.data as WriteFileData;
     const target = targetUri(data);
 
     try {
-      const current = sha256Hex(await vscode.workspace.fs.readFile(target));
+      const bytes = await vscode.workspace.fs.readFile(target);
+      const current = sha256Hex(bytes);
 
       if (current === data.expectedSha) {
         // The write completed before an interruption prevented the state
         // transition from being persisted.
         this.machine.advance(record.id, 'update_done');
+
+        return;
+      }
+
+      // A prefix is not proof of ownership. Route the ambiguous case through recovery,
+      // which preserves the current file and its safety copy.
+      if (current !== data.originalSha && interrupted && record.payload && isPartOf(bytes, record.payload)) {
+        this.machine.advance(record.id, 'restore_file', { data: { reason: 'write_error', error: 'interrupted' } });
 
         return;
       }
@@ -266,7 +275,6 @@ export class WriteFilePipeline {
             reason: 'write_error',
             error: describe(error),
           },
-          payload: null,
         });
       }
     } catch (error) {
@@ -275,7 +283,6 @@ export class WriteFilePipeline {
           reason: 'write_state_read_error',
           error: describe(error),
         },
-        payload: null,
       });
     }
   }
@@ -296,7 +303,7 @@ export class WriteFilePipeline {
       // An unreadable resource cannot contain the projected content.
     }
 
-    this.machine.advance(record.id, 'integrity_false', { payload: null });
+    this.machine.advance(record.id, 'integrity_false');
   }
 
   private async restore(record: StateMachineRecord<WriteFileState>): Promise<void> {
@@ -306,16 +313,24 @@ export class WriteFilePipeline {
     try {
       const backup = await fs.promises.readFile(data.backupPath);
 
+      // Content equality cannot identify its author. A different file is left intact,
+      // even if its bytes are a prefix of our intended write.
+      const current = await vscode.workspace.fs.readFile(target);
+      const sha = sha256Hex(current);
+      if (sha !== data.originalSha) {
+        this.machine.advance(record.id, 'restore_failed', {
+          data: { reason: 'changed_independently' },
+          payload: null,
+        });
+
+        return;
+      }
+
       if (sha256Hex(backup) === data.originalSha) {
-        await vscode.workspace.fs.writeFile(target, backup);
+        // The original is already intact. Do not write to it again.
+        this.machine.advance(record.id, 'restore_done');
 
-        const restored = await vscode.workspace.fs.readFile(target);
-
-        if (sha256Hex(restored) === data.originalSha) {
-          this.machine.advance(record.id, 'restore_done');
-
-          return;
-        }
+        return;
       }
 
       this.machine.advance(record.id, 'restore_failed', {
@@ -344,6 +359,10 @@ export class WriteFilePipeline {
 
     await fs.promises.rm(`${data.backupPath}.tmp`, { force: true }).catch(() => undefined);
   }
+}
+
+function isPartOf(bytes: Uint8Array, written: Uint8Array): boolean {
+  return bytes.length <= written.length && Buffer.from(bytes).equals(written.subarray(0, bytes.length));
 }
 
 function targetUri(data: WriteFileData): vscode.Uri {
