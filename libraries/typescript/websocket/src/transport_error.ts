@@ -1,0 +1,2 @@
+import type { Usize, RustSocketAddr } from "./rust_types.js";
+export type TransportError = { Bind: globalThis.Error } | { LocalAddress: globalThis.Error } | { Accept: globalThis.Error } | { NonLoopbackPeer: RustSocketAddr } | "HandshakeTimeout" | { Handshake: globalThis.Error } | { Receive: globalThis.Error } | { Send: globalThis.Error } | { MessageTooLarge: { actual: Usize; maximum: Usize } } | "UnsupportedMessage";

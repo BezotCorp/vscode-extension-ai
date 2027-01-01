@@ -3,12 +3,15 @@
     "includes": [
       "**",
       "!!dist",
+      "!!libraries/typescript/security-hub",
+      "!!libraries/typescript/websocket",
       "!!coverage",
       "!!target",
       "!!package.nls*.json",
       "!!node_modules",
       "!!pnpm-lock.yaml",
-      "!!Cargo.lock"
+      "!!Cargo.lock",
+      "!!tools/rust/test-environment-preparer/templates"
     ]
   },
   "formatter": {

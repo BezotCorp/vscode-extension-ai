@@ -1,6 +1,6 @@
 // Reads data/i18n/sources/<locale>.ron, validates it and the TypeScript code that uses it, and generates:
-//   package.nls.json, package.nls.<locale>.json   what package.json shows (common + package)
-//   data/i18n/output/<locale>.bin                  the runtime catalog (common as "global" + extension)
+//   extension/package.nls.json, extension/package.nls.<locale>.json   what package.json shows (common + package)
+//   extension/data/i18n/output/<locale>.bin                  the runtime catalog (common as "global" + extension)
 //
 // Nothing is generated for TypeScript: the .bin files carry their own namespaces and keys.
 //
@@ -71,7 +71,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut projections = Vec::with_capacity(locales.len() * 2);
 
     for locale in &locales {
-        projections.push(output::package_nls(&root, &locales, locale)?);
+        projections.push(output::package_nls(
+            &root.join("extension"),
+            &locales,
+            locale,
+        )?);
         projections.push(output::catalog(&root.join(I18N_OUTPUT_DIR), locale)?);
     }
 

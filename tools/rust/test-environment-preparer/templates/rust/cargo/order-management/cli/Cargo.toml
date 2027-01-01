@@ -1,0 +1,8 @@
+[package]
+name = "order-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+order-domain.workspace = true
+order-application.workspace = true

@@ -13,11 +13,10 @@ jobs:
     outputs:
       matrix: ${{ steps.config.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Load targets
         id: config
-        shell: bash
-        run: echo "matrix=$(tr -d '\n' < .github/release-platforms.json)" >> "$GITHUB_OUTPUT"
+        uses: ./.github/actions/platforms
 
   ci-control:
     name: CI control (${{ matrix.target }})
@@ -27,15 +26,11 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.platforms.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Prepare and verify
         uses: ./.github/actions/verify
       - name: Package extension
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
         shell: bash
         run: |
-          if [[ '${{ matrix.target }}' == 'universal' ]]; then
-            pnpm run package
-          else
-            pnpm run package --target '${{ matrix.target }}'
-          fi
+          pnpm --dir extension run package --target '${{ matrix.target }}'

@@ -6,10 +6,10 @@
       "type": "extensionHost",
       "request": "launch",
       "args": [
-        "--extensionDevelopmentPath=${workspaceFolder}",
+        "--extensionDevelopmentPath=${workspaceFolder}/extension",
         "${env:XDG_RUNTIME_DIR}/bezotcorp-ai-test-extension/project"
       ],
-      "outFiles": ["${workspaceFolder}/dist/**/*.js"],
+      "outFiles": ["${workspaceFolder}/extension/dist/**/*.js"],
       "preLaunchTask": "BezotCorp AI: Start Test Extension",
       "postDebugTask": "BezotCorp AI: Clean Test Extension"
     }

@@ -1,0 +1,15 @@
+name: Load release platforms
+description: Load the shared platform matrix
+
+outputs:
+  matrix:
+    description: Platform matrix
+    value: ${{ steps.config.outputs.matrix }}
+
+runs:
+  using: composite
+  steps:
+    - name: Load targets
+      id: config
+      shell: bash
+      run: echo "matrix=$(tr -d '\n' < .github/release-platforms.json)" >> "$GITHUB_OUTPUT"

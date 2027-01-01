@@ -11,8 +11,7 @@
     {
       "label": "BezotCorp AI: Generate Internationalization",
       "type": "shell",
-      "command": "cargo",
-      "args": ["run", "--release", "--quiet", "--locked", "--package", "internationalization", "--", "."],
+      "command": "${workspaceFolder}/scripts/common/generate-internationalization.sh",
       "options": {
         "cwd": "${workspaceFolder}"
       },
@@ -21,8 +20,7 @@
     {
       "label": "BezotCorp AI: Compile",
       "type": "shell",
-      "command": "pnpm",
-      "args": ["compile"],
+      "command": "${workspaceFolder}/scripts/common/compile-extension.sh",
       "options": {
         "cwd": "${workspaceFolder}"
       },

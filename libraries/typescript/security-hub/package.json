@@ -1,0 +1,33 @@
+{
+  "dependencies": {
+    "@types/node": "*"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  },
+  "files": [
+    "dist"
+  ],
+  "languageTranspiler": {
+    "cargoBinaries": [],
+    "cargoTargetKind": "library",
+    "runtime": "node",
+    "sourcePackage": "security-hub-data-schema"
+  },
+  "main": "./dist/index.js",
+  "name": "@bezotcorp/security-hub",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p .",
+    "check": "tsc -p . --noEmit"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "version": "0.1.0",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}

@@ -110,11 +110,13 @@ fn catalog(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn package_target(identity: roxmltree::Node<'_, '_>) -> String {
-    identity
+fn package_target(identity: roxmltree::Node<'_, '_>) -> Result<String> {
+    let target = identity
         .attribute("TargetPlatform")
-        .unwrap_or("universal")
-        .to_owned()
+        .filter(|target| !target.is_empty() && *target != "universal")
+        .ok_or_else(|| invalid("Missing or invalid VSIX target platform"))?;
+
+    Ok(target.to_owned())
 }
 
 pub(crate) fn verify(path: &Path, manifest: &Value) -> Result<Package> {
@@ -154,7 +156,7 @@ pub(crate) fn verify(path: &Path, manifest: &Value) -> Result<Package> {
         .find(|node| node.is_element() && node.tag_name().name() == "Identity")
         .ok_or_else(|| invalid("Missing VSIX identity"))?;
 
-    let target = package_target(identity);
+    let target = package_target(identity)?;
 
     let version = identity
         .attribute("Version")
@@ -210,9 +212,10 @@ pub(crate) fn verify(path: &Path, manifest: &Value) -> Result<Package> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::package::{package_target, reject_duplicate_names};
+    use crate::{Result, invalid};
     use std::io::{Cursor, Write};
-    use zip::{ZipWriter, write::SimpleFileOptions};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
     #[test]
     fn duplicate_zip_names_are_rejected() -> Result<()> {
@@ -252,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn targeted_and_universal_manifests_are_recognized() -> Result<()> {
+    fn targeted_manifests_are_recognized() -> Result<()> {
         for (source, expected) in [
             (
                 r#"<Package><Identity TargetPlatform="linux-x64" /></Package>"#,
@@ -262,7 +265,22 @@ mod tests {
                 r#"<Package><Identity TargetPlatform="win32-x64" /></Package>"#,
                 "win32-x64",
             ),
-            (r#"<Package><Identity /></Package>"#, "universal"),
+            (
+                r#"<Package><Identity TargetPlatform="linux-arm64" /></Package>"#,
+                "linux-arm64",
+            ),
+            (
+                r#"<Package><Identity TargetPlatform="win32-arm64" /></Package>"#,
+                "win32-arm64",
+            ),
+            (
+                r#"<Package><Identity TargetPlatform="darwin-x64" /></Package>"#,
+                "darwin-x64",
+            ),
+            (
+                r#"<Package><Identity TargetPlatform="darwin-arm64" /></Package>"#,
+                "darwin-arm64",
+            ),
         ] {
             let document = roxmltree::Document::parse(source)?;
             let identity = document
@@ -270,7 +288,26 @@ mod tests {
                 .find(|node| node.is_element() && node.tag_name().name() == "Identity")
                 .ok_or_else(|| invalid("Missing test identity"))?;
 
-            assert_eq!(package_target(identity), expected);
+            assert_eq!(package_target(identity)?, expected);
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn untargeted_manifests_are_rejected() -> Result<()> {
+        for source in [
+            r#"<Package><Identity /></Package>"#,
+            r#"<Package><Identity TargetPlatform="" /></Package>"#,
+            r#"<Package><Identity TargetPlatform="universal" /></Package>"#,
+        ] {
+            let document = roxmltree::Document::parse(source)?;
+            let identity = document
+                .descendants()
+                .find(|node| node.is_element() && node.tag_name().name() == "Identity")
+                .ok_or_else(|| invalid("Missing test identity"))?;
+
+            assert!(package_target(identity).is_err());
         }
 
         Ok(())
