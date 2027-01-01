@@ -131,7 +131,7 @@ Avant d'appliquer une modification, elle vérifie que le fichier correspond touj
 
 Une nouvelle vérification ne contrôle que la fraîcheur du contenu. Elle ne réutilise ni n'invente une permission : si le contenu doit être acquis de nouveau, l'état actuel des permissions est consulté avant la lecture.
 
-Les modifications de fichiers existants utilisent une chaîne d'écriture persistante avec copie de sécurité, transitions d'état persistées, vérification d'intégrité, restauration et récupération des opérations interrompues. Les lectures internes de sauvegarde, de SHA, d'intégrité et de restauration sont des étapes d'implémentation de la transaction d'écriture déjà autorisée ; elles ne sont pas des lectures de contenu destinées au modèle et n'injectent pas le contenu dans le contexte de l'IA.
+Les modifications de fichiers existants utilisent une chaîne d'écriture persistante avec copie de sécurité, transitions d'état persistées, vérification d'intégrité et récupération des opérations interrompues. Lorsque le contenu original est toujours intact, il n'est pas réécrit. Si l'origine d'un contenu différent ne peut pas être établie, le fichier courant et sa copie de sécurité sont conservés. Les lectures internes de sauvegarde, de SHA, d'intégrité et de restauration sont des étapes d'implémentation de la transaction d'écriture déjà autorisée ; elles ne sont pas des lectures de contenu destinées au modèle et n'injectent pas le contenu dans le contexte de l'IA.
 
 ## Outils Git
 

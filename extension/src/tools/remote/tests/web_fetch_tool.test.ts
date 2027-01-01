@@ -416,16 +416,39 @@ describe('WebFetchTool', () => {
       const controller = new AbortController();
 
       controller.abort();
-      fetchMock.mockRejectedValue(Object.assign(new Error('aborted'), { name: 'AbortError' }));
 
-      expect(await tool().execute({ url: 'https://example.com' }, { signal: controller.signal })).toMatchObject({
-        status: 'cancelled',
-        reason: 'cancelled_by_user',
-        executed: true,
-      });
-      expect(
-        await tool().execute({ url: 'https://example.com', method: 'POST' }, { signal: controller.signal }),
-      ).toMatchObject({ status: 'cancelled', executed: 'unknown' });
+      for (const method of ['GET', 'POST']) {
+        expect(
+          await tool().execute({ url: 'https://example.com', method }, { signal: controller.signal }),
+        ).toMatchObject({
+          status: 'cancelled',
+          reason: 'cancelled_by_user',
+          executed: false,
+        });
+      }
+
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      for (const method of ['GET', 'POST']) {
+        const inFlight = new AbortController();
+
+        fetchMock.mockImplementationOnce(async () => {
+          inFlight.abort();
+
+          throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+        });
+
+        expect(await tool().execute({ url: 'https://example.com', method }, { signal: inFlight.signal })).toMatchObject(
+          {
+            status: 'cancelled',
+            reason: 'cancelled_by_user',
+            executed: method === 'GET' ? true : 'unknown',
+            retryable: false,
+          },
+        );
+      }
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it('reports a failure while the body was being read, with what had been received', async () => {

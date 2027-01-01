@@ -26,8 +26,8 @@ const git = (...args: string[]) =>
     encoding: 'utf8',
     env: {
       ...process.env,
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_CONFIG_SYSTEM: '/dev/null',
+      GIT_CONFIG_GLOBAL: path.join(base, 'git-config'),
+      GIT_CONFIG_NOSYSTEM: '1',
     },
   });
 

@@ -114,7 +114,10 @@
     "name": "Filesystem listing ignored tree",
     "description": "Controlled initial environment for filesystem listing ignored-tree integration tests.",
     "arguments": ["filesystem", "listing", "ignored-tree"],
-    "path": "filesystem/listing/ignored-tree",
+    "files": {
+      "ws/node_modules/x/index.js": "",
+      "ws/src/a.ts": ""
+    },
     "directories": ["ws"]
   },
   {

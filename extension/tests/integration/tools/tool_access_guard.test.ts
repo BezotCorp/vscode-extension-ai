@@ -14,10 +14,11 @@ const host = vi.hoisted(() => ({
   inputRequests: 0,
 }));
 
-vi.mock('vscode', () => ({
+vi.mock('vscode', async () => ({
   ConfigurationTarget: { Global: 1 },
   FileType: { File: 1, Directory: 2, SymbolicLink: 64 },
   Uri: {
+    file: (await import('../../support/fake_vscode')).FakeUri.file,
     parse: (value: string) => {
       const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)([^?#]*)/.exec(value);
 
@@ -32,7 +33,7 @@ vi.mock('vscode', () => ({
     // Resources of these tests do not exist: their folders are empty and their kind is the one claimed.
     fs: {
       stat: async () => {
-        throw new Error('not found');
+        throw Object.assign(new Error('not found'), { code: 'FileNotFound' });
       },
       readDirectory: async () => [],
     },

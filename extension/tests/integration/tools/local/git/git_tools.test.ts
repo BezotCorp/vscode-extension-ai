@@ -39,8 +39,7 @@ const saved = { ...process.env };
 let base: string;
 let repo: string;
 
-const git = (...args: string[]) =>
-  execFileSync('git', args, { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } });
+const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', env: process.env });
 const write = (name: string, content: string) => fs.writeFile(path.join(repo, name), content);
 const authorized = () =>
   guard.authorize.mock.calls[0]?.[0] as {
@@ -56,8 +55,8 @@ describe('git tools', () => {
     base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'bezotcorp-git-')));
     repo = path.join(base, 'repo');
     await fs.mkdir(repo);
-    process.env.GIT_CONFIG_GLOBAL = '/dev/null';
-    process.env.GIT_CONFIG_SYSTEM = '/dev/null';
+    process.env.GIT_CONFIG_GLOBAL = path.join(base, 'git-config');
+    process.env.GIT_CONFIG_NOSYSTEM = '1';
     process.env.GIT_AUTHOR_NAME = 'Test';
     process.env.GIT_AUTHOR_EMAIL = 'test@example.com';
     process.env.GIT_COMMITTER_NAME = 'Test';
@@ -377,7 +376,9 @@ describe('git tools', () => {
       const result = await new GitStatusTool(asGuard()).execute({});
 
       expect(result).toMatchObject({ status: 'error', reason: 'not_a_git_repository', executed: false });
-      expect(result.message).toBe('The workspace folder is not a git repository.');
+      expect(result.message).toBe(
+        'Git could not establish the repository root. No requested Git operation was executed.',
+      );
     });
 
     it('tells that git is not installed', async () => {

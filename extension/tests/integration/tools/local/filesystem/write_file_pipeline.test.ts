@@ -77,11 +77,11 @@ describe('WriteFilePipeline', () => {
     expect(record.state).toBe('copy_failed');
   });
 
-  it('restores the original when the write fails, and checks the restoration', async () => {
+  it('leaves the intact original untouched when the write fails', async () => {
     const write = vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockRejectedValueOnce(new Error('disk full'));
     const record = await pipeline.run(uri(), bytes('updated'), sha256Hex(bytes('original')));
 
-    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(1);
     expect(record.state).toBe('restore_done');
     expect((record.data as WriteFileData).reason).toBe('write_error');
     expect((record.data as WriteFileData).error).toBe('disk full');
@@ -104,24 +104,35 @@ describe('WriteFilePipeline', () => {
     expect(await backups()).toHaveLength(1);
   });
 
-  it('restores the original when only part of the new content was written', async () => {
+  it('preserves a partial write and keeps the original safety copy', async () => {
     const real = fakeVscode.workspace.fs.writeFile;
 
     vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file) => real(file, bytes('upd')));
 
     const record = await pipeline.run(uri(), bytes('updated'), sha256Hex(bytes('original')));
 
-    expect(record.state).toBe('restore_done');
-    expect(await onDisk()).toBe('original');
+    expect(record.state).toBe('restore_failed');
+    expect((record.data as WriteFileData).reason).toBe('changed_independently');
+    expect(await onDisk()).toBe('upd');
+    expect(await backups()).toHaveLength(1);
+    expect(await fs.readFile((record.data as WriteFileData).backupPath, 'utf8')).toBe('original');
   });
 
-  it('keeps the safety copy when the original cannot be restored', async () => {
-    vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockRejectedValue(new Error('read-only'));
+  it('keeps the safety copy when the current content cannot be verified', async () => {
+    const real = fakeVscode.workspace.fs.writeFile;
+
+    vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file) => {
+      await real(file, bytes('upd'));
+      vi.spyOn(fakeVscode.workspace.fs, 'readFile').mockRejectedValueOnce(new Error('read unavailable'));
+
+      throw new Error('disk full');
+    });
 
     const record = await pipeline.run(uri(), bytes('updated'), sha256Hex(bytes('original')));
 
     expect(record.state).toBe('restore_failed');
     expect((record.data as WriteFileData).reason).toBe('restore_error');
+    expect(await onDisk()).toBe('upd');
     expect(await backups()).toHaveLength(1);
     expect(await fs.readFile(path.join(storage, 'write-backups', (await backups())[0] ?? ''), 'utf8')).toBe('original');
   });
@@ -198,7 +209,7 @@ describe('WriteFilePipeline', () => {
       expect((record?.data as WriteFileData | undefined)?.reason).toBe('file_changed_before_physical_write');
     });
 
-    it('repairs a write that was interrupted halfway', async () => {
+    it('preserves ambiguous content after an interrupted write', async () => {
       await fs.writeFile(target, 'reco');
       await fs.mkdir(path.join(storage, 'write-backups'), { recursive: true });
       await fs.writeFile(path.join(storage, 'write-backups', 'op-f'), 'original');
@@ -206,8 +217,11 @@ describe('WriteFilePipeline', () => {
 
       const [record] = await pipeline.recover();
 
-      expect(record?.state).toBe('restore_done');
-      expect(await onDisk()).toBe('original');
+      expect(record?.state).toBe('restore_failed');
+      expect((record?.data as WriteFileData | undefined)?.reason).toBe('changed_independently');
+      expect(await onDisk()).toBe('reco');
+      expect(await backups()).toEqual(['op-f']);
+      expect(await fs.readFile(path.join(storage, 'write-backups', 'op-f'), 'utf8')).toBe('original');
     });
 
     it('does not restore over a change made while the operation was interrupted', async () => {
@@ -223,7 +237,7 @@ describe('WriteFilePipeline', () => {
       expect(await backups()).toEqual(['op-g']);
     });
 
-    it('restores the original of an operation interrupted while it was being restored', async () => {
+    it('preserves ambiguous content during interrupted recovery', async () => {
       await fs.writeFile(target, 'reco');
       await fs.mkdir(path.join(storage, 'write-backups'), { recursive: true });
       await fs.writeFile(path.join(storage, 'write-backups', 'op-e'), 'original');
@@ -231,8 +245,11 @@ describe('WriteFilePipeline', () => {
 
       const [record] = await pipeline.recover();
 
-      expect(record?.state).toBe('restore_done');
-      expect(await onDisk()).toBe('original');
+      expect(record?.state).toBe('restore_failed');
+      expect((record?.data as WriteFileData | undefined)?.reason).toBe('changed_independently');
+      expect(await onDisk()).toBe('reco');
+      expect(await backups()).toEqual(['op-e']);
+      expect(await fs.readFile(path.join(storage, 'write-backups', 'op-e'), 'utf8')).toBe('original');
     });
 
     it('fails the operation when its content was lost', async () => {

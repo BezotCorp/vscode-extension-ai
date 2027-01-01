@@ -396,7 +396,7 @@ describe('file tools across generations', () => {
       expect(await onDisk('update-me.txt')).toBe(original);
     });
 
-    it('restores the original and says so when the write fails', async () => {
+    it('reports that the original remains intact when the write fails', async () => {
       vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockRejectedValueOnce(new Error('disk full'));
 
       const result = await readThenEdit();
@@ -406,15 +406,25 @@ describe('file tools across generations', () => {
       expect(await onDisk('update-me.txt')).toBe(original);
     });
 
-    it('restores the original when only the beginning of the new content was written', async () => {
+    it('preserves a partial write and warns against another write', async () => {
       const real = fakeVscode.workspace.fs.writeFile;
 
       vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file, content) =>
         real(file, content.subarray(0, 4)),
       );
 
-      expect(await readThenEdit()).toMatchObject({ reason: 'integrity_check_failed', executed: true, retryable: true });
-      expect(await onDisk('update-me.txt')).toBe(original);
+      const result = await readThenEdit();
+
+      expect(result).toMatchObject({ reason: 'changed_after_write', executed: true, retryable: false });
+      expect(result.message).toContain('Do not write to this file again without the user');
+      expect(await onDisk('update-me.txt')).toBe('alph');
+      expect(fakeVscode.window.messages).toContain('notify.writeNotRestored');
+
+      const directory = path.join(storage, 'write-backups');
+      const backups = await fs.readdir(directory);
+
+      expect(backups).toHaveLength(1);
+      expect(await fs.readFile(path.join(directory, backups[0] ?? ''), 'utf8')).toBe(original);
     });
 
     it('keeps what someone else wrote right after the write, and keeps the safety copy', async () => {
@@ -430,13 +440,27 @@ describe('file tools across generations', () => {
     });
 
     it('tells the user where the safety copy is, and the model not to write again, when the original cannot be restored', async () => {
-      vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockRejectedValue(new Error('read-only'));
+      const real = fakeVscode.workspace.fs.writeFile;
+
+      vi.spyOn(fakeVscode.workspace.fs, 'writeFile').mockImplementationOnce(async (file, content) => {
+        await real(file, content.subarray(0, 4));
+        vi.spyOn(fakeVscode.workspace.fs, 'readFile').mockRejectedValueOnce(new Error('read unavailable'));
+
+        throw new Error('disk full');
+      });
 
       const result = await readThenEdit();
 
       expect(result).toMatchObject({ reason: 'restore_failed', executed: true, retryable: false });
       expect(result.message).toContain('Do not write to this file again');
       expect(fakeVscode.window.messages).toContain('notify.writeNotRestored');
+      expect(await onDisk('update-me.txt')).toBe('alph');
+
+      const directory = path.join(storage, 'write-backups');
+      const backups = await fs.readdir(directory);
+
+      expect(backups).toHaveLength(1);
+      expect(await fs.readFile(path.join(directory, backups[0] ?? ''), 'utf8')).toBe(original);
     });
 
     it('treats a file that changed while the write was being prepared as any other conflict, and hands the content back', async () => {
