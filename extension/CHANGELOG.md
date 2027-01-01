@@ -1,3 +1,22 @@
+# [2.1.0](https://github.com/BezotCorp/vscode-extension-ai/compare/v2.0.0...v2.1.0) (2027-01-01)
+
+### Features
+
+- add comparative release analysis ([d365ce1](https://github.com/BezotCorp/vscode-extension-ai/commit/d365ce1fd79ea089c06e8a962dfbddaea7158294))
+- add neural repository instruction guidance ([490114c](https://github.com/BezotCorp/vscode-extension-ai/commit/490114c55f4ec7b74d68d4428e381d86c56a773b))
+- add Node code validation and testing ([0dacaa7](https://github.com/BezotCorp/vscode-extension-ai/commit/0dacaa7db73298d1b1e3418e5df3b7401f3f6817))
+- add repository capability model ([d99c351](https://github.com/BezotCorp/vscode-extension-ai/commit/d99c35171f8d9070074aa36d2960c8a2bfcf7320))
+- add repository-aware development guidance ([8cc1e36](https://github.com/BezotCorp/vscode-extension-ai/commit/8cc1e36c11e9d1560df002f093c9bb9fb2f4a3b5))
+- add repository-aware release analysis ([83cb867](https://github.com/BezotCorp/vscode-extension-ai/commit/83cb86796d28d02af95a7949f0baa5192ea90242))
+- add semantic code formatting ([31f4f01](https://github.com/BezotCorp/vscode-extension-ai/commit/31f4f01b9b324d3a1bce2a84efaa6c7a98f692d5))
+- add semantic code testing ([34f3b7b](https://github.com/BezotCorp/vscode-extension-ai/commit/34f3b7bff2e363223dd793cf9f5e7711b0826c7d))
+- add targeted Rust code validation ([3193084](https://github.com/BezotCorp/vscode-extension-ai/commit/319308410c231e4159c874806ffac093120331cc))
+- build shared security hub libraries and Rust-to-TypeScript pipeline ([68f37db](https://github.com/BezotCorp/vscode-extension-ai/commit/68f37db8d694434a5f0b0a2939d1590ea5b5b6c9))
+- extend Rust to TypeScript semantic coverage ([804d9fa](https://github.com/BezotCorp/vscode-extension-ai/commit/804d9fa659e5c2505119089723d43350aafa857d)), references [#74](https://github.com/BezotCorp/vscode-extension-ai/issues/74)
+- optimize context reinjection using file versions ([5eba8c6](https://github.com/BezotCorp/vscode-extension-ai/commit/5eba8c6fcab4b030914b81e68f9f96a8b146f111))
+- overhaul language transpiler architecture and Rust-to-TypeScript generation ([84f18b6](https://github.com/BezotCorp/vscode-extension-ai/commit/84f18b68b629c2e6054aa72ae6b17705bac349b9)), closes [#74](https://github.com/BezotCorp/vscode-extension-ai/issues/74)
+- shared tool authorization, concurrent security hub sessions and independent registry distribution ([02b9096](https://github.com/BezotCorp/vscode-extension-ai/commit/02b909681ee190623bb07462f0ca206e2bf63858)), closes [#76](https://github.com/BezotCorp/vscode-extension-ai/issues/76) [#77](https://github.com/BezotCorp/vscode-extension-ai/issues/77) [#79](https://github.com/BezotCorp/vscode-extension-ai/issues/79), references [#75](https://github.com/BezotCorp/vscode-extension-ai/issues/75) [#78](https://github.com/BezotCorp/vscode-extension-ai/issues/78)
+
 # [2.0.0](https://github.com/BezotCorp/vscode-extension-ai/compare/v1.8.0...v2.0.0) (2026-11-20)
 
 ### Features
