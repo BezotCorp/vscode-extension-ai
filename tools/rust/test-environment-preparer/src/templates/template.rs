@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     error::Error,
     fs::{self, OpenOptions},
+    io::Write,
     path::{Component, Path, PathBuf},
 };
 
@@ -20,6 +21,8 @@ pub(crate) struct Template {
     directories: Vec<PathBuf>,
     #[serde(default)]
     numbered_empty_files: BTreeMap<PathBuf, usize>,
+    #[serde(default)]
+    files: BTreeMap<PathBuf, String>,
 }
 
 impl Template {
@@ -59,6 +62,10 @@ impl Template {
             Self::validate_relative(path)?;
         }
 
+        for path in self.files.keys() {
+            Self::validate_relative(path)?;
+        }
+
         for (path, count) in &self.numbered_empty_files {
             Self::validate_relative(path)?;
 
@@ -95,6 +102,20 @@ impl Template {
             }
         }
 
+        for (path, content) in &self.files {
+            let target = destination.join(path);
+
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(target)?
+                .write_all(content.as_bytes())?;
+        }
+
         Ok(())
     }
 
@@ -122,7 +143,9 @@ impl Template {
 
             source.push(name);
 
-            let metadata = fs::symlink_metadata(&source)?;
+            let metadata = fs::symlink_metadata(&source).map_err(|error| {
+                format!("cannot inspect template path {}: {error}", source.display())
+            })?;
 
             if metadata.file_type().is_symlink() || !metadata.is_dir() {
                 return Err(format!("invalid template directory: {}", source.display(),).into());

@@ -25,6 +25,8 @@ impl<'a> TypeScriptValidator<'a> {
             .find_tsc()
             .ok_or("TypeScript validation requires an existing tsc executable")?;
 
+        self.report_compiler(&executable)?;
+
         let output = Command::new(executable)
             .arg("--build")
             .arg("tsconfig.json")
@@ -47,6 +49,8 @@ impl<'a> TypeScriptValidator<'a> {
         let executable = self.find_tsc().ok_or(
             "TypeScript validation requires tsc, but no existing tsc executable was found",
         )?;
+
+        self.report_compiler(&executable)?;
 
         let output = Command::new(executable)
             .arg("--project")
@@ -225,6 +229,27 @@ impl<'a> TypeScriptValidator<'a> {
         {
             return Err(format!("conflicting Deno import mapping: {key}").into());
         }
+
+        Ok(())
+    }
+
+    fn report_compiler(&self, executable: &Path) -> Result<(), Box<dyn Error>> {
+        eprintln!(
+            "TypeScript compiler: {} (project: {})",
+            executable.display(),
+            self.package_root.display(),
+        );
+
+        let version = Command::new(executable)
+            .arg("--version")
+            .current_dir(self.package_root)
+            .output()?;
+
+        eprintln!(
+            "TypeScript compiler version: {}{}",
+            String::from_utf8_lossy(&version.stdout),
+            String::from_utf8_lossy(&version.stderr),
+        );
 
         Ok(())
     }

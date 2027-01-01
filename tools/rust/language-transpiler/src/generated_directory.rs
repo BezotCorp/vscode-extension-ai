@@ -117,8 +117,8 @@ impl GeneratedDirectory {
         let mut differences = BTreeSet::new();
 
         for projection in &projections {
-            if !projection.synchronized(&self.root) {
-                differences.insert(projection.relative_path().manifest_entry());
+            if let Some(diagnostic) = projection.synchronization_diagnostic(&self.root) {
+                differences.insert(diagnostic);
             }
         }
 

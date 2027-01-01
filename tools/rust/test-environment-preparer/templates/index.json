@@ -187,7 +187,9 @@
     "name": "Filesystem listing ignored file",
     "description": "Controlled initial environment for filesystem listing ignored-file integration tests.",
     "arguments": ["filesystem", "listing", "ignored-file"],
-    "path": "filesystem/listing/ignored-file",
+    "files": {
+      "ws/node_modules/x.js": "needle\n"
+    },
     "directories": ["ws"]
   },
   {
