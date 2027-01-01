@@ -31,7 +31,8 @@ fn limits() -> TransportLimits {
 
 /* Echoes messages; "big" asks for a reply above the outgoing limit. */
 const NODE_SERVER: &str = r#"
-const { LocalServer } = await import(process.argv[1]);
+import { pathToFileURL } from 'node:url';
+const { LocalServer } = await import(pathToFileURL(process.argv[1]).href);
 const bound = await LocalServer.bind({
   max_message_bytes: 16n,
   max_frame_bytes: 8n,
@@ -130,13 +131,16 @@ impl Server {
 
         let mut process = Command::new("node")
             .args(["--input-type=module", "-e", NODE_SERVER])
-            .arg(format!("file://{}", library.display()))
+            .arg(&library)
             .stdout(Stdio::piped())
             .spawn()
             .expect("cannot start node");
 
         let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
-        let address = lines.next().unwrap().unwrap();
+        let address = lines
+            .next()
+            .expect("the TypeScript server did not report its address")
+            .expect("cannot read the TypeScript server address");
         let (sender, outcomes) = mpsc::channel();
 
         thread::spawn(move || {
