@@ -1,4 +1,4 @@
-# BezotCorp AI architecture — Reading guide
+# PyehaAI architecture — Reading guide
 
 [Documentation](../docs_index.md) · [Français](../fr/overview.md)
 
@@ -6,7 +6,7 @@
 
 ## The VS Code extension
 
-BezotCorp AI runs in VS Code with a conversation interface, AI model providers (including Ollama and a custom backend), tools for inspecting and modifying projects, bounded Git access and MCP tools.
+PyehaAI runs in VS Code with a conversation interface, AI model providers (including Ollama and a custom backend), tools for inspecting and modifying projects, bounded Git access and MCP tools.
 
 The goal is to let an AI act on the project **while preserving security boundaries and user permissions**.
 

@@ -50,7 +50,7 @@ export class RepositoryGuidanceService {
       bytes = await vscode.workspace.fs.readFile(resolved.uri);
     } catch (error) {
       if (!isFileNotFound(error)) {
-        console.error(`BezotCorp AI: failed to read ${AGENTS_FILE_NAME}: ${String(error)}`);
+        console.error(`PyehaAI: failed to read ${AGENTS_FILE_NAME}: ${String(error)}`);
       }
 
       return undefined;
@@ -88,7 +88,7 @@ export class RepositoryGuidanceService {
         throw error;
       }
 
-      console.error(`BezotCorp AI: ${AGENTS_FILE_NAME} analysis unavailable: ${String(error)}`);
+      console.error(`PyehaAI: ${AGENTS_FILE_NAME} analysis unavailable: ${String(error)}`);
 
       return rawInstructions(sha, content, true);
     }

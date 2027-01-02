@@ -3,7 +3,7 @@
 [← Back to workspace documentation](../../README.md) · [Language selection](../README.md)
 
 This document defines the functional classification of issues
-for BezotCorp AI.
+for PyehaAI.
 
 The common rules are defined in the
 [BezotCorp issue management conventions](https://github.com/BezotCorp/.github/blob/main/docs/issue-management.md).

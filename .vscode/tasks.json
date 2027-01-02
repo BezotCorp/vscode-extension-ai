@@ -2,14 +2,14 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "BezotCorp AI: Prepare Test Extension",
+      "label": "PyehaAI: Prepare Test Extension",
       "type": "shell",
       "command": "${workspaceFolder}/scripts/test-extension.sh",
       "args": ["prepare"],
       "problemMatcher": []
     },
     {
-      "label": "BezotCorp AI: Generate Internationalization",
+      "label": "PyehaAI: Generate Internationalization",
       "type": "shell",
       "command": "${workspaceFolder}/scripts/common/generate-internationalization.sh",
       "options": {
@@ -18,7 +18,7 @@
       "problemMatcher": []
     },
     {
-      "label": "BezotCorp AI: Compile",
+      "label": "PyehaAI: Compile",
       "type": "shell",
       "command": "${workspaceFolder}/scripts/common/compile-extension.sh",
       "options": {
@@ -27,17 +27,13 @@
       "problemMatcher": "$tsc"
     },
     {
-      "label": "BezotCorp AI: Start Test Extension",
+      "label": "PyehaAI: Start Test Extension",
       "dependsOrder": "sequence",
-      "dependsOn": [
-        "BezotCorp AI: Prepare Test Extension",
-        "BezotCorp AI: Generate Internationalization",
-        "BezotCorp AI: Compile"
-      ],
+      "dependsOn": ["PyehaAI: Prepare Test Extension", "PyehaAI: Generate Internationalization", "PyehaAI: Compile"],
       "problemMatcher": []
     },
     {
-      "label": "BezotCorp AI: Clean Test Extension",
+      "label": "PyehaAI: Clean Test Extension",
       "type": "shell",
       "command": "${workspaceFolder}/scripts/test-extension.sh",
       "args": ["clean"],

@@ -59,7 +59,7 @@ export class McpServer {
     try {
       this.listed = await this.client.listTools();
     } catch (error) {
-      console.error(`BezotCorp AI: could not refresh the tools of MCP server "${this.name}": ${String(error)}`);
+      console.error(`PyehaAI: could not refresh the tools of MCP server "${this.name}": ${String(error)}`);
     }
   }
 

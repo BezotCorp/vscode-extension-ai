@@ -1,13 +1,13 @@
 {
   "common": {
-    "app.name": "BezotCorp AI"
+    "app.name": "PyehaAI"
   },
   "package": {
-    "command.managePermissions.title": "BezotCorp AI : Gérer les permissions",
-    "command.openChat.title": "BezotCorp AI : Ouvrir le chat",
-    "command.openPermissionRules.title": "BezotCorp AI : Ouvrir les paramètres des permissions",
-    "command.openSettings.title": "BezotCorp AI : Ouvrir les paramètres",
-    "command.revokeAllPermissions.title": "BezotCorp AI : Révoquer toutes les permissions",
+    "command.managePermissions.title": "PyehaAI : Gérer les permissions",
+    "command.openChat.title": "PyehaAI : Ouvrir le chat",
+    "command.openPermissionRules.title": "PyehaAI : Ouvrir les paramètres des permissions",
+    "command.openSettings.title": "PyehaAI : Ouvrir les paramètres",
+    "command.revokeAllPermissions.title": "PyehaAI : Révoquer toutes les permissions",
     "config.autonomyMode.acceptEdits": "Les modifications de fichiers dans la fenêtre VS Code actuelle se font sans demander ; les commandes, le réseau et MCP demandent toujours.",
     "config.autonomyMode.auto": "Rien ne demande, sauf les opérations visées par une règle « demander ». Les règles de refus s’appliquent toujours. À choisir explicitement.",
     "config.autonomyMode.confirm": "Tout, sauf la lecture dans la fenêtre VS Code actuelle, demande une permission sauf si elle est déjà accordée.",
@@ -16,9 +16,9 @@
     "config.contextTokens.description": "Fenêtre de contexte demandée au modèle, en tokens (num_ctx pour Ollama). Elle borne la quantité d’historique envoyée. Le maximum propre au modèle s’applique s’il est plus bas.",
     "config.mcpServers.description": "Serveurs MCP lancés via stdio, indexés par nom : { \"nom\": { \"command\": \"npx\", \"args\": [\"-y\", \"serveur\"], \"env\": {}, \"cwd\": \"\" } }. Lus uniquement depuis les paramètres utilisateur.",
     "config.model.description": "Nom du modèle utilisé par le fournisseur sélectionné.",
-    "config.permissions.markdownDescription": "Permissions d’outils conservées pour toutes les sessions, par identité d’outil : `{ \"edit_file\": \"allow\", \"git_push\": \"deny\" }`. Valeurs : `allow` (sans demander), `ask` (confirmer à chaque appel), `deny` (l’outil n’est pas proposé et ne peut pas s’exécuter). Un outil sans entrée utilise sa valeur par défaut : les outils de lecture et de consultation sont autorisés, les autres demandent. Les outils MCP se nomment `mcp__server__tool`. *BezotCorp AI : Gérer les permissions* peut aussi conserver des décisions d’outils pour la session actuelle et gère séparément les permissions de ressources du système de fichiers mémorisées. Seules les décisions d’outils conservées pour toutes les sessions sont enregistrées dans ce paramètre utilisateur.",
+    "config.permissions.markdownDescription": "Permissions d’outils conservées pour toutes les sessions, par identité d’outil : `{ \"edit_file\": \"allow\", \"git_push\": \"deny\" }`. Valeurs : `allow` (sans demander), `ask` (confirmer à chaque appel), `deny` (l’outil n’est pas proposé et ne peut pas s’exécuter). Un outil sans entrée utilise sa valeur par défaut : les outils de lecture et de consultation sont autorisés, les autres demandent. Les outils MCP se nomment `mcp__server__tool`. *PyehaAI : Gérer les permissions* peut aussi conserver des décisions d’outils pour la session actuelle et gère séparément les permissions de ressources du système de fichiers mémorisées. Seules les décisions d’outils conservées pour toutes les sessions sont enregistrées dans ce paramètre utilisateur.",
     "config.protectedPaths.markdownDescription": "Ressources protégées supplémentaires, ajoutées à celles intégrées (`.env`, `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.git`, `.ssh`, `.aws`...). Une ressource protégée n’est jamais lue, modifiée, déplacée ni supprimée sans demander, quoi qu’un outil soit autorisé à faire, et reste hors du contexte, des recherches et de la sortie de git. Un nom seul ou un glob correspond à n’importe quelle profondeur ; `//chemin/absolu`, `~/chemin` et `chemin` (depuis la racine de l’espace de travail) sont aussi acceptés.",
-    "config.provider.description": "Fournisseur d’IA utilisé par BezotCorp AI.",
+    "config.provider.description": "Fournisseur d’IA utilisé par PyehaAI.",
     "config.providerUrl.description": "URL du fournisseur. La valeur par défaut d’Ollama est http://127.0.0.1:11434. Celle d’un backend personnalisé est généralement http://127.0.0.1:4188.",
     "description": "Assistant de programmation IA configurable pour VS Code.",
     "view.chat.name": "Chat"
@@ -105,7 +105,7 @@
       "refusedPrompt": "Dites à l’IA quoi faire à la place (facultatif, Échap pour passer).",
       "refusedTitle": "Refusé",
       "target": "Cible : {target}",
-      "title": "BezotCorp AI souhaite {action}",
+      "title": "PyehaAI souhaite {action}",
       "tool": "Outil : {tool}",
       "whyCritical": "Pourquoi elle est critique : {reason}"
     },
@@ -131,19 +131,19 @@
       "resetToolsAll": "Réinitialiser les décisions d’outils de toutes les sessions",
       "resetToolsCurrent": "Réinitialiser les décisions d’outils de la session actuelle",
       "revokeResource": "Révoquer cette permission de ressource",
-      "revokedAll": "BezotCorp AI : toutes les permissions ont été révoquées.",
-      "title": "Permissions de BezotCorp AI",
+      "revokedAll": "PyehaAI : toutes les permissions ont été révoquées.",
+      "title": "Permissions de PyehaAI",
       "toolPlaceholder": "Que peut faire l’IA avec cet outil ?"
     },
     "notify": {
-      "error": "BezotCorp AI : {error}",
-      "mcpFailed": "BezotCorp AI : le serveur MCP « {name} » n’a pas pu démarrer : {reason}",
+      "error": "PyehaAI : {error}",
+      "mcpFailed": "PyehaAI : le serveur MCP « {name} » n’a pas pu démarrer : {reason}",
       "storageSaveFailed": "Impossible d’enregistrer les conversations : {error}",
-      "storageUnreadable": "BezotCorp AI : les conversations enregistrées n’ont pas pu être lues ({reason}). Le fichier a été conservé sous {path}.",
-      "updateStopped": "BezotCorp AI : update_file a été arrêté sur {path}. Le fichier a continué de changer entre les tentatives, l’opération n’a donc pas pu être réalisée. Aucune modification n’a été appliquée au fichier.",
-      "writeNotRestored": "BezotCorp AI : {path} n’a pas pu être écrit correctement et n’a pas pu être restauré. L’original est conservé dans {backup}.",
-      "writesNotResumed": "BezotCorp AI : les écritures de fichier interrompues n’ont pas pu être reprises : {error}",
-      "writesResumed": "BezotCorp AI : {count} écriture(s) de fichier interrompue(s) reprise(s). État final : {states}."
+      "storageUnreadable": "PyehaAI : les conversations enregistrées n’ont pas pu être lues ({reason}). Le fichier a été conservé sous {path}.",
+      "updateStopped": "PyehaAI : update_file a été arrêté sur {path}. Le fichier a continué de changer entre les tentatives, l’opération n’a donc pas pu être réalisée. Aucune modification n’a été appliquée au fichier.",
+      "writeNotRestored": "PyehaAI : {path} n’a pas pu être écrit correctement et n’a pas pu être restauré. L’original est conservé dans {backup}.",
+      "writesNotResumed": "PyehaAI : les écritures de fichier interrompues n’ont pas pu être reprises : {error}",
+      "writesResumed": "PyehaAI : {count} écriture(s) de fichier interrompue(s) reprise(s). État final : {states}."
     },
     "policy": {
       "allow.label": "Autoriser : s’exécute sans demander",

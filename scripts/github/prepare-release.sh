@@ -70,10 +70,19 @@ ensure_version_tag() {
 delivery_required() {
   local release_version="$1"
   local release_sha="$2"
-  local targets release error_file
+  local targets package_name expected_names release error_file
 
   targets=$(git show "$release_sha:.github/release-platforms.json" |
     jq -ce '.include | map(.target) | sort')
+
+  package_name=$(git show "$release_sha:extension/package.json" |
+    jq -er .name)
+
+  expected_names=$(jq -ce \
+    --arg name "$package_name" \
+    --arg version "$release_version" \
+    'map($name + "-" + . + "-" + $version + ".vsix") | sort' \
+    <<< "$targets")
 
   error_file=$(mktemp)
 
@@ -83,12 +92,9 @@ delivery_required() {
 
     if jq -e '.isDraft' <<< "$release" >/dev/null; then
       printf 'true\n'
-    elif jq -e --argjson targets "$targets" '
+    elif jq -e --argjson names "$expected_names" '
       .isDraft == false
-      and (.assets | length) == ($targets | length)
-      and ([.assets[].name |
-        capture("@(?<target>[^@]+)\\.vsix$").target] |
-        sort) == $targets
+      and ([.assets[].name] | sort) == $names
     ' <<< "$release" >/dev/null; then
       printf 'false\n'
     else

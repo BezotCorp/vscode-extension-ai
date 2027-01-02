@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "BezotCorp AI — Test Extension",
+      "name": "PyehaAI — Test Extension",
       "type": "extensionHost",
       "request": "launch",
       "args": [
@@ -10,8 +10,8 @@
         "${env:XDG_RUNTIME_DIR}/bezotcorp-ai-test-extension/project"
       ],
       "outFiles": ["${workspaceFolder}/extension/dist/**/*.js"],
-      "preLaunchTask": "BezotCorp AI: Start Test Extension",
-      "postDebugTask": "BezotCorp AI: Clean Test Extension"
+      "preLaunchTask": "PyehaAI: Start Test Extension",
+      "postDebugTask": "PyehaAI: Clean Test Extension"
     }
   ]
 }

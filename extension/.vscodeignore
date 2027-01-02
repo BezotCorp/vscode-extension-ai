@@ -8,3 +8,9 @@ vitest.config.mjs
 release.package.config.cjs
 release.publish.config.cjs
 *.vsix
+FOR_DEVELOPERS.md
+prepare-release-version.mjs
+docs/**
+dist/**/*.d.ts
+dist/**/*.js.map
+assets/banner.webp

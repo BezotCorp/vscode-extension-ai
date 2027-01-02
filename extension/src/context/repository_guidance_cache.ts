@@ -83,7 +83,7 @@ export class RepositoryGuidanceCache {
         return emptyCache();
       }
 
-      console.error(`BezotCorp AI: failed to load repository guidance cache: ${String(error)}`);
+      console.error(`PyehaAI: failed to load repository guidance cache: ${String(error)}`);
 
       return emptyCache();
     }

@@ -44,7 +44,7 @@ prepare() {
     cat >"$PROJECT/README.md" <<'EOF'
 # Fake project
 
-Disposable project used to test the development version of BezotCorp AI.
+Disposable project used to test the development version of PyehaAI.
 
 Everything in this project may safely be modified, moved or deleted.
 EOF
@@ -115,7 +115,7 @@ window
 EOF
 
     git -C "$PROJECT" init -q -b main
-    git -C "$PROJECT" config user.name "BezotCorp AI Test"
+    git -C "$PROJECT" config user.name "PyehaAI Test"
     git -C "$PROJECT" config user.email "test-extension@example.invalid"
 
     git -C "$PROJECT" add --all
@@ -125,7 +125,7 @@ EOF
     printf '\n// uncommitted test change\n' >>"$PROJECT/src/main.ts"
 
     echo
-    echo "BezotCorp AI test extension environment ready."
+    echo "PyehaAI test extension environment ready."
     echo
     echo "Fake project:"
     echo "  $PROJECT"
@@ -137,7 +137,7 @@ EOF
 
 clean() {
     safe_clean
-    echo "BezotCorp AI test extension environment cleaned."
+    echo "PyehaAI test extension environment cleaned."
 }
 
 case "${1:-}" in

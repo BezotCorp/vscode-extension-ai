@@ -76,13 +76,13 @@ function listenOnAvailablePort(
       if (error.code === 'EADDRINUSE' && attempt + 1 < MAX_BRIDGE_PORT_ATTEMPTS) {
         const nextPort = port + 1;
 
-        console.warn(`BezotCorp AI bridge port ${port} is already in use. Trying ${nextPort}...`);
+        console.warn(`PyehaAI bridge port ${port} is already in use. Trying ${nextPort}...`);
 
         void listenOnAvailablePort(server, runtime, stopped, nextPort, attempt + 1).then(resolve);
         return;
       }
 
-      console.error('BezotCorp AI bridge server error:', error);
+      console.error('PyehaAI bridge server error:', error);
       resolve();
     };
 
@@ -97,7 +97,7 @@ function listenOnAvailablePort(
 
       runtime.port = port;
 
-      console.log(`BezotCorp AI extension bridge listening on http://127.0.0.1:${port}`);
+      console.log(`PyehaAI extension bridge listening on http://127.0.0.1:${port}`);
 
       resolve();
     };
