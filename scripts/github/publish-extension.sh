@@ -5,6 +5,7 @@ REPO="${GITHUB_REPOSITORY:?}"
 VERSION="${RELEASE_VERSION:?}"
 SOURCE_SHA="${RELEASE_SOURCE_SHA:?}"
 TAG="v$VERSION"
+PACKAGE_NAME=$(jq -er .name extension/package.json)
 
 [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]
 [ "$(node -p "require('./extension/package.json').version")" = "$VERSION" ]
@@ -40,13 +41,13 @@ FOUND_TARGETS=()
 for FILE in "${PACKAGES[@]}"; do
   NAME=$(basename "$FILE")
 
-  if [[ "$NAME" != *@*.vsix ]]; then
-    echo "::error::Missing VSIX target: $FILE"
+  if [[ "$NAME" != "$PACKAGE_NAME-"*-"$VERSION.vsix" ]]; then
+    echo "::error::Unexpected VSIX filename: $FILE"
     exit 1
   fi
 
-  target="${NAME##*@}"
-  target="${target%.vsix}"
+  target="${NAME#"$PACKAGE_NAME-"}"
+  target="${target%"-$VERSION.vsix"}"
 
   if ! jq -e --arg target "$target" 'index($target) != null' \
     <<< "$TARGETS" >/dev/null; then

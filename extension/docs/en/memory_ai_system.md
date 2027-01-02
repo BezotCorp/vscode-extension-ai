@@ -1,10 +1,10 @@
-# BezotCorp AI — General specification for a persistent, structured and evolving memory system
+# PyehaAI — General specification for a persistent, structured and evolving memory system
 
 [Documentation](../docs_index.md) · [Français](../fr/memory_ai_system.md)
 
 ## Purpose of this document
 
-This document is the reference specification for implementing a persistent memory system within the **BezotCorp AI** VS Code extension.
+This document is the reference specification for implementing a persistent memory system within the **PyehaAI** VS Code extension.
 The goal is to build memory capable of retaining, structuring, enriching, retrieving and reinjecting information from interactions between a developer, an AI and its tools.
 
 The design must reconcile five requirements:
@@ -1392,7 +1392,7 @@ The implementation must respect the model's guarantees.
 
 ### Mandatory
 
-- Direct integration with BezotCorp AI.
+- Direct integration with PyehaAI.
 - UUIDv7 for new domain identities.
 - Traceable objects and relationships.
 - Consistent branches and revisions.
@@ -1523,7 +1523,7 @@ Its scope and status remain verifiable.
 
 ## Conclusion
 
-BezotCorp AI must have memory structured around a central principle:
+PyehaAI must have memory structured around a central principle:
 
 **Original data constitutes experience; enrichments build knowledge; relationships, timing and ordering make provenance retrievable.**
 

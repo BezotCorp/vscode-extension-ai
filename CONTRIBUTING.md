@@ -1,6 +1,6 @@
-# Contributing to BezotCorp AI
+# Contributing to PyehaAI
 
-Contributions to BezotCorp AI are welcome.
+Contributions to PyehaAI are welcome.
 
 ## Contributions
 

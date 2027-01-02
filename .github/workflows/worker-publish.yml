@@ -31,6 +31,14 @@ jobs:
 
       - uses: ./.github/actions/setup
 
+      - name: Load current delivery script
+        shell: bash
+        env:
+          ORCHESTRATION_SHA: ${{ github.sha }}
+        run: |
+          git fetch origin "$ORCHESTRATION_SHA"
+          git show "$ORCHESTRATION_SHA:scripts/github/publish-extension.sh" > "$RUNNER_TEMP/publish-extension.sh"
+
       - name: Download platform states
         uses: actions/download-artifact@v8
         with:
@@ -59,4 +67,4 @@ jobs:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
           RELEASE_SOURCE_SHA: ${{ inputs.source-sha }}
           RELEASE_VERSION: ${{ inputs.version }}
-        run: ./scripts/github/publish-extension.sh
+        run: bash "$RUNNER_TEMP/publish-extension.sh"

@@ -4,7 +4,7 @@
   "description": "%description%",
   "version": "2.1.0",
   "publisher": "bezotcorp",
-  "icon": "assets/icon.png",
+  "icon": "assets/logo-256.png",
   "galleryBanner": {
     "color": "#0A1025",
     "theme": "dark"
@@ -147,7 +147,7 @@
         {
           "id": "bezotcorp-ai",
           "title": "%app.name%",
-          "icon": "assets/icon.png"
+          "icon": "assets/logo-256.png"
         }
       ]
     },
@@ -157,7 +157,7 @@
           "id": "bezotcorp-ai-chat",
           "name": "%view.chat.name%",
           "type": "webview",
-          "icon": "assets/icon.png"
+          "icon": "assets/logo-256.png"
         }
       ]
     },

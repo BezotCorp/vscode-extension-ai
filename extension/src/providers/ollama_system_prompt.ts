@@ -36,7 +36,7 @@ export function buildOllamaSystemPrompt(
 
 function composeSystemPrompt(context: AiContext, filter: ContextFilter, guide: string): string {
   const parts = [
-    'You are BezotCorp AI, a coding assistant inside VS Code.',
+    'You are PyehaAI, a coding assistant inside VS Code.',
     'Answer clearly and focus on practical code help.',
   ];
 

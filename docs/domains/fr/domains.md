@@ -3,7 +3,7 @@
 [← Retour à la documentation générale](../../README.md) · [Choix de la langue](../README.md)
 
 Ce document définit la classification fonctionnelle des issues
-de BezotCorp AI.
+de PyehaAI.
 
 Les règles communes sont définies dans les
 [conventions de gestion des issues de BezotCorp](https://github.com/BezotCorp/.github/blob/main/docs/issue-management.md).

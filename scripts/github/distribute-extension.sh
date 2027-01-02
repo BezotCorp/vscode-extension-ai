@@ -23,18 +23,25 @@ RELEASE_ID=$(jq -er .databaseId <<< "$RELEASE")
 TARGETS=$(git show "$SOURCE_SHA:.github/release-platforms.json" |
   jq -ce '.include | map(.target) | sort')
 
+PACKAGE_NAME=$(git show "$SOURCE_SHA:extension/package.json" |
+  jq -er .name)
+
+EXPECTED_NAMES=$(jq -ce \
+  --arg name "$PACKAGE_NAME" \
+  --arg version "$VERSION" \
+  'map($name + "-" + . + "-" + $version + ".vsix") | sort' \
+  <<< "$TARGETS")
+
 ASSETS=$(gh api --paginate \
   "repos/$REPO/releases/$RELEASE_ID/assets?per_page=100" \
   --jq '.[] | @json')
 
-jq -se --argjson targets "$TARGETS" '
-  length == ($targets | length)
+jq -se --argjson names "$EXPECTED_NAMES" '
+  length == ($names | length)
   and all(.[]; .state == "uploaded"
     and (.digest | type == "string")
     and (.digest | test("^sha256:[0-9a-f]{64}$")))
-  and ([.[].name |
-    capture("@(?<target>[^@]+)\\.vsix$").target] |
-    sort) == $targets
+  and ([.[].name] | sort) == $names
 ' <<< "$ASSETS" >/dev/null
 
 DOWNLOADS=$(mktemp -d)
@@ -59,8 +66,9 @@ for FILE in "${PACKAGES[@]}"; do
 done
 
 for FILE in "${PACKAGES[@]}"; do
-  TARGET="${FILE##*@}"
-  TARGET="${TARGET%.vsix}"
+  NAME=$(basename "$FILE")
+  TARGET="${NAME#"$PACKAGE_NAME-"}"
+  TARGET="${TARGET%"-$VERSION.vsix"}"
 
   pnpm --dir extension exec vsce publish \
     --oidc --skip-duplicate --packagePath "$FILE"

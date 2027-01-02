@@ -1,18 +1,18 @@
-# BezotCorp AI
+# PyehaAI
 
-![BezotCorp AI](assets/banner.png)
+![PyehaAI](https://raw.githubusercontent.com/BezotCorp/vscode-extension-ai/main/extension/assets/banner.webp)
 
 **A local-first AI coding assistant for VS Code.**
 
-BezotCorp AI brings AI directly into VS Code while keeping you in control of the models, tools and infrastructure you use.
+PyehaAI brings AI directly into VS Code while keeping you in control of the models, tools and infrastructure you use.
 
 Use a local Ollama model, connect your own backend, and let the assistant read your project, modify files, work with Git, access configured MCP tools and keep multiple conversations inside VS Code.
 
 ---
 
-## Why BezotCorp AI?
+## Why PyehaAI?
 
-BezotCorp AI is designed for developers who want an AI assistant without giving up control of their environment.
+PyehaAI is designed for developers who want an AI assistant without giving up control of their environment.
 
 - Use local models with Ollama
 - Connect your own AI backend
@@ -60,7 +60,7 @@ The AI does not automatically receive your entire project.
 
 ## File Operations
 
-BezotCorp AI can make changes directly in your project.
+PyehaAI can make changes directly in your project.
 
 It can:
 
@@ -100,7 +100,7 @@ There is no unrestricted shell or arbitrary Git command execution.
 
 ## MCP Integration
 
-BezotCorp AI can connect to MCP servers configured by the user.
+PyehaAI can connect to MCP servers configured by the user.
 
 Each MCP tool is exposed separately and follows the extension permission system.
 
@@ -128,7 +128,7 @@ The extension also provides several autonomy levels, from read-only operation to
 
 ## Local-First Operation
 
-BezotCorp AI does not require a cloud service.
+PyehaAI does not require a cloud service.
 
 With Ollama, your model and prompts can stay entirely on your machine.
 
@@ -154,7 +154,7 @@ Example:
 
 ### Custom Backend Provider
 
-Connect BezotCorp AI to your own backend.
+Connect PyehaAI to your own backend.
 
 ```json
 {
@@ -168,22 +168,22 @@ Connect BezotCorp AI to your own backend.
 
 ## Installation
 
-BezotCorp AI can be installed from:
+PyehaAI can be installed from:
 
 - Visual Studio Marketplace
 - Open VSX Registry
 
-After installation, open the BezotCorp AI view from the VS Code activity bar.
+After installation, open the PyehaAI view from the VS Code activity bar.
 
 ---
 
 ## Available Commands
 
-- `BezotCorp AI: Open Chat`
-- `BezotCorp AI: Open Settings`
-- `BezotCorp AI: Manage Permissions`
-- `BezotCorp AI: Revoke All Permissions`
-- `BezotCorp AI: Open Permission Settings`
+- `PyehaAI: Open Chat`
+- `PyehaAI: Open Settings`
+- `PyehaAI: Manage Permissions`
+- `PyehaAI: Revoke All Permissions`
+- `PyehaAI: Open Permission Settings`
 
 ---
 
@@ -194,7 +194,7 @@ The interface is available in:
 - English
 - French
 
-BezotCorp AI follows the VS Code display language.
+PyehaAI follows the VS Code display language.
 
 ---
 
@@ -222,33 +222,10 @@ Privacy information will be documented separately before those services are made
 
 ## Development and Contributing
 
-Want to understand the implementation or contribute to BezotCorp AI?
+Want to understand the implementation or contribute to PyehaAI?
 
-Start with the [documentation index — English / Français](docs/docs_index.md) for the architecture, specifications and remaining work.
-
-The extension is written in TypeScript for VS Code.
-
-Install dependencies:
-
-```bash
-pnpm install
-```
-
-Generate internationalization resources and compile the extension
-from the repository root:
-
-```bash
-./scripts/common/generate-internationalization.sh
-./scripts/common/compile-extension.sh
-```
-
-Run the shared local and CI validation:
-
-```bash
-./scripts/tests/test-integration.sh
-```
-
-Contributions should preserve the explicit tool boundaries, permission model and local-first design.
+- [Developer guide](https://github.com/BezotCorp/vscode-extension-ai/blob/main/extension/FOR_DEVELOPERS.md)
+- [Technical documentation — English / Français](https://github.com/BezotCorp/vscode-extension-ai/blob/main/extension/docs/docs_index.md)
 
 ---
 

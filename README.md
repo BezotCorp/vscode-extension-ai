@@ -1,8 +1,8 @@
-# BezotCorp AI
+# PyehaAI
 
-![BezotCorp AI](extension/assets/banner.png)
+![PyehaAI](extension/assets/banner.webp)
 
-BezotCorp AI is a development workspace containing a local-first
+PyehaAI is a development workspace containing a local-first
 AI coding assistant for Visual Studio Code, shared libraries
 and development tools.
 

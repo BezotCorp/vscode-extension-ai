@@ -157,7 +157,7 @@ export class McpManager {
       config,
       () => vscode.workspace.isTrusted && JSON.stringify(this.getServerConfigs()[name]) === configKey,
       (reason) => {
-        console.error(`BezotCorp AI: MCP server "${name}" failed to start: ${reason}`);
+        console.error(`PyehaAI: MCP server "${name}" failed to start: ${reason}`);
 
         if (!repeated) {
           void vscode.window.showWarningMessage(t('notify.mcpFailed', { name, reason }));

@@ -83,7 +83,7 @@ export class GenerationController {
         }
       } catch (error) {
         // A broken MCP server must not take the built-in tools down with it.
-        console.error(`BezotCorp AI: MCP tools unavailable: ${String(error)}`);
+        console.error(`PyehaAI: MCP tools unavailable: ${String(error)}`);
       }
     }
 

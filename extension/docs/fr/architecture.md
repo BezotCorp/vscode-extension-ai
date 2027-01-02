@@ -1,14 +1,14 @@
-# BezotCorp AI — Architecture
+# PyehaAI — Architecture
 
 [Documentation](../docs_index.md) · [English](../en/architecture.md)
 
-Ce document décrit l'architecture technique actuelle de BezotCorp AI.
+Ce document décrit l'architecture technique actuelle de PyehaAI.
 
 Les points d'étape historiques datés sont des instantanés et ne sont pas actualisés lorsque l'implémentation évolue.
 
 ## Exécution de l'extension
 
-BezotCorp AI est une extension VS Code écrite en TypeScript.
+PyehaAI est une extension VS Code écrite en TypeScript.
 
 L'extension coordonne les sessions de conversation, les fournisseurs IA, la gestion des modèles, la préparation du contexte, les outils intégrés, les outils MCP, les permissions, la sécurité des opérations sur les fichiers, la récupération persistante de ces opérations et l'interface webview de VS Code.
 

@@ -1,4 +1,4 @@
-# Architecture de BezotCorp AI — guide de lecture
+# Architecture de PyehaAI — guide de lecture
 
 [Documentation](../docs_index.md) · [English](../en/overview.md)
 
@@ -6,7 +6,7 @@
 
 ## L'extension VS Code
 
-BezotCorp AI fonctionne dans VS Code avec une interface de conversation, des fournisseurs de modèles IA (notamment Ollama et un backend personnalisé), des outils de consultation et de modification de projets, un accès Git encadré et des outils MCP.
+PyehaAI fonctionne dans VS Code avec une interface de conversation, des fournisseurs de modèles IA (notamment Ollama et un backend personnalisé), des outils de consultation et de modification de projets, un accès Git encadré et des outils MCP.
 
 L'objectif est de permettre à une IA d'agir sur le projet **sans supprimer les frontières de sécurité ni contourner les autorisations de l'utilisateur**.
 
