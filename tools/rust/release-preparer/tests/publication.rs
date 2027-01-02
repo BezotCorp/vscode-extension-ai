@@ -6,7 +6,10 @@ use std::{
     process::{Command, Output},
 };
 
-const PACKAGES: [&str; 2] = ["example@linux-x64.vsix", "example@win32-x64.vsix"];
+const PACKAGES: [&str; 2] = [
+    "example-linux-x64-1.0.0.vsix",
+    "example-win32-x64-1.0.0.vsix",
+];
 
 struct Release {
     root: PathBuf,
@@ -136,8 +139,8 @@ impl Release {
     fn build(&self, build: &str) {
         for package in PACKAGES {
             let target = package
-                .trim_start_matches("example@")
-                .trim_end_matches(".vsix");
+                .trim_start_matches("example-")
+                .trim_end_matches("-1.0.0.vsix");
 
             fs::copy(
                 self.root.join(format!("builds/{build}/{target}.bin")),
@@ -220,16 +223,19 @@ fn resumed_publication_sends_the_packages_stored_by_the_first_run() {
         assert_eq!(release.read(&format!("ovsx/{package}")), None);
     }
 
-    let interrupted = release.execute("distribute-extension.sh", "ovsx:example@win32-x64.vsix");
+    let interrupted = release.execute(
+        "distribute-extension.sh",
+        "ovsx:example-win32-x64-1.0.0.vsix",
+    );
 
     assert!(!interrupted.status.success());
 
     assert!(String::from_utf8_lossy(&interrupted.stderr).contains("registry unavailable"));
 
-    assert!(release.read("vsce/example@linux-x64.vsix").is_some());
-    assert!(release.read("vsce/example@win32-x64.vsix").is_some());
-    assert!(release.read("ovsx/example@linux-x64.vsix").is_some());
-    assert_eq!(release.read("ovsx/example@win32-x64.vsix"), None);
+    assert!(release.read("vsce/example-linux-x64-1.0.0.vsix").is_some());
+    assert!(release.read("vsce/example-win32-x64-1.0.0.vsix").is_some());
+    assert!(release.read("ovsx/example-linux-x64-1.0.0.vsix").is_some());
+    assert_eq!(release.read("ovsx/example-win32-x64-1.0.0.vsix"), None);
 
     // Change the local packages. Distribution must use the official
     // GitHub Release rather than these local files.
